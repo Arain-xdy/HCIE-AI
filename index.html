@@ -587,7 +587,7 @@ kbd{background:var(--bg);border:1px solid var(--line);border-bottom-width:2px;bo
 
 <header class="hd">
   <div class="hd-row">
-    <div class="brand">🎯 HCIE-AI 背诵练习 <small id="verTip">多题库 v9.12 · 真题 36 + 实验 14</small></div>
+    <div class="brand">🎯 HCIE-AI 背诵练习 <small id="verTip">多题库 v9.13 · 真题 36 + 实验 14</small></div>
     <div class="hd-tools">
       <input class="search" id="search" placeholder="搜索题目 / 答案关键词…">
       <button class="icon-btn" id="btnTheme" title="切换深色模式">🌙</button>
@@ -5596,6 +5596,9 @@ function hideDiff(){
   document.getElementById('diffWrap').style.display = 'none';
 }
 
+/* 统一通过阈值：真题与实验题库共用（实验题库按步骤一致度折算为百分比） */
+const PASS_RATE = 0.55;
+
 function check(){
   const it = DATA[cur];
   const _b = curBank();
@@ -5611,7 +5614,7 @@ function check(){
   const d = diffChars(user, stripMD(it.answer || ''));
   const rate = d.total ? d.hit / d.total : 0;
   const pct = Math.round(rate * 100);
-  const pass = rate >= 0.55;
+  const pass = rate >= PASS_RATE;
 
   fb.className = 'fb show ' + (pass ? 'pass' : 'fail');
   fb.innerHTML = pass
@@ -5774,11 +5777,28 @@ async function ghFetch(url, opts){
   const headers = { 'Accept': 'application/vnd.github+json' };
   if(gh.token) headers['Authorization'] = 'Bearer ' + gh.token;
   let r;
+  /* v9.13：加超时 + 分类诊断，替换原先笼统的「请用 https 打开」提示
+     （该提示在 https 页面同样出现，容易误导成协议问题） */
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const tm = ctl ? setTimeout(function(){ ctl.abort(); }, 20000) : null;
   try{
-    r = await fetch(url, Object.assign({ headers: headers }, opts || {}));
+    r = await fetch(url, Object.assign({ headers: headers, signal: ctl ? ctl.signal : undefined }, opts || {}));
   }catch(e){
-    throw new Error('网络请求被拦截（请用 https 的 GitHub Pages 打开，file:// 本地文件不支持同步）');
+    if(tm) clearTimeout(tm);
+    let msg;
+    if(location.protocol === 'file:'){
+      msg = '本地文件（file://）不支持请求 GitHub API，请打开 https://arain-xdy.github.io/HCIE-AI/ 再上传';
+    } else if(navigator.onLine === false){
+      msg = '设备处于离线状态，请连网后重试';
+    } else if(e && e.name === 'AbortError'){
+      msg = '请求 20 秒无响应（api.github.com 不可达），请检查网络/代理后重试';
+    } else {
+      msg = '无法访问 api.github.com（网络或代理拦截）。可先用「导出 JSON」保存题库，'
+          + '换到可访问 GitHub 的网络后重试，或在 GitHub 网页端手工提交';
+    }
+    throw new Error(msg);
   }
+  if(tm) clearTimeout(tm);
   let body = null;
   try{ body = await r.json(); }catch(e){}
   if(!r.ok){
@@ -5804,13 +5824,23 @@ function ghPutFile(text, message, sha){
     method: 'PUT', body: JSON.stringify(body)
   });
 }
+/* v9.13：上传/导出前剔除运行时内部字段（_ans0 等），保证 payload 干净、体积最小 */
+function cleanItems(items){
+  return (items || []).map(function(it){
+    if(!it || typeof it !== 'object' || !('_ans0' in it)) return it;
+    var c = {};
+    for(var k in it){ if(k !== '_ans0') c[k] = it[k]; }
+    return c;
+  });
+}
 function bankPayload(){
   return JSON.stringify({
     version: 2,
     updated: new Date().toISOString(),
     active: activeBank,
     banks: BANKS.map(function(b){
-      return { id: b.id, name: b.name, chapters: b.chapters, items: b.items };
+      return { id: b.id, name: b.name, kind: b.kind, version: b.version,
+               chapters: b.chapters, items: cleanItems(b.items) };
     })
   }, null, 1);
 }
@@ -8150,8 +8180,14 @@ var LAB = (function(){
     });
 
     // 多写：命令历史里没被用到的；新建文件里没被用到的行
+    // 辅助命令（help/ls/pwd 等）不算多写，避免干扰判定
+    var AUX_CMD = /^(help|ls|ll|pwd|clear|history|cat|tree|date|whoami|echo)\b/;
     var extras = [];
-    hist.forEach(function(h, i){ if(!usedCmd[i]) extras.push({ t: 'cmd', s: h }); });
+    hist.forEach(function(h, i){
+      if(usedCmd[i]) return;
+      if(AUX_CMD.test(String(h).trim())) return;
+      extras.push({ t: 'cmd', s: h });
+    });
     var seenP = {};
     plan.forEach(function(st){ if(st.t === 'line' && st.p) seenP[st.p] = 1; });
     Object.keys(seenP).forEach(function(rel){
@@ -8171,9 +8207,16 @@ var LAB = (function(){
     renderCheck(rows, extras, score, item);
 
     if(silent) return;
-    if(score >= 0.999 && !extras.length){ mark('ok', true); toast('🎉 全部步骤一致，已标记为掌握'); }
-    else if(score >= 0.999){ toast('步骤都对了，但有 ' + extras.length + ' 处多写，检查一下'); }
-    else toast('一致度 ' + Math.round(score * 100) + '%，按清单逐条补齐');
+    /* v9.13：与真题题库同一套策略——达到通过阈值即记录「已掌握」并进入记忆曲线，
+       多写项只做提示、不阻塞记录（原先要求 100% 一致且零多写，几乎无法达成） */
+    var pctN = Math.round(score * 100);
+    if(score >= PASS_RATE){
+      mark('ok', true);
+      toast('✓ 一致度 ' + pctN + '%' + (extras.length ? '（多写 ' + extras.length + ' 项，不计入）' : '') + ' · 已记录为已掌握');
+    } else {
+      mark('bad', true);
+      toast('一致度 ' + pctN + '%，按清单逐条补齐（达 ' + Math.round(PASS_RATE * 100) + '% 记为已掌握）');
+    }
   }
 
   function renderCheck(rows, extras, score, item){
@@ -8376,6 +8419,19 @@ function bind(){
     if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); check(); }
   });
 
+  /* v9.13：实验题库也支持 Ctrl+Enter 提交检查（与真题题库一致）
+     捕获阶段拦下，避免终端把 Ctrl+Enter 当成回车执行空命令 */
+  document.addEventListener('keydown', function(e){
+    if(!((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.keyCode === 13))) return;
+    if(typeof isLabBank !== 'function' || !isLabBank()) return;
+    var ae = document.activeElement;
+    if(ae && ae.id === 'lcEditBox') return;                 /* 答案编辑器内另有保存快捷键 */
+    if(ae && ae.closest && ae.closest('#drawer')) return;   /* 题库编辑器不拦截 */
+    e.preventDefault();
+    e.stopPropagation();
+    check();
+  }, true);
+
   document.getElementById('btnCheck').onclick = check;
   document.getElementById('btnClear').onclick = ()=>{
     /* 实验题库：清除 = 重置终端 + 清掉本题草稿（原先只清 #inp，实验视图里没有该框，点击无效） */
@@ -8473,8 +8529,8 @@ function bind(){
     toast('已导出 index.html（仅含当前题库「' + (curBank() ? curBank().name : '') + '」）');
   };
   document.getElementById('btnDwJson').onclick = ()=>{
-    download('题库.json', bankPayload(), 'application/json');
-    toast('已导出全部 ' + BANKS.length + ' 个题库的 JSON 备份');
+    download('data.json', bankPayload(), 'application/json');
+    toast('已导出 data.json（' + BANKS.length + ' 个题库）· 上传失败时可直接在仓库中替换该文件');
   };
   document.getElementById('btnDwImport').onclick = ()=>document.getElementById('dwFile').click();
   document.getElementById('dwFile').onchange = e=>{
