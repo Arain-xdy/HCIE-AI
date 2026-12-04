@@ -326,7 +326,7 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 
 /* 终端主体 */
 .term{
-  --term-h:520px;
+  --term-h:750px;
   position:relative; background:#0b0f14; border:1px solid #1e2733;
   border-radius:0 0 12px 12px; font-family:ui-monospace,Consolas,"Courier New",monospace;
   font-size:13px; line-height:1.62; color:#c9d6e2; overflow:hidden;
@@ -6862,7 +6862,7 @@ var LAB = (function(){
 
   /* ---------- v9.16 终端拖拽 + 全屏 ---------- */
   var TERM_KEY = 'hcai-term-h';
-  var TERM_DEF = 520;
+  var TERM_DEF = 750;
   function initTermGrip(){
     var grip = document.getElementById('termGrip');
     var term = document.getElementById('term');
