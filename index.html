@@ -438,12 +438,12 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 
 /* v9.16 终端拖拽条 + 全屏 */
 .term-grip{
-  height:16px; cursor:ns-resize; background:transparent;
+  height:28px; cursor:ns-resize; background:transparent;
   border:0; position:relative;
   display:flex; align-items:center; justify-content:center; user-select:none;
 }
-.term-grip .bar{ width:46px; height:4px; border-radius:2px; background:#2b3644; transition:background .15s; }
-.term-grip:hover .bar{ background:#44607c; }
+.term-grip .bar{ width:64px; height:5px; border-radius:3px; background:#2b3644; transition:all .15s; }
+.term-grip:hover .bar{ background:#44607c; width:80px; height:6px; }
 .term-grip.dragging .bar{ background:#5b8fc7; }
 .term-grip .fs-btn{
   position:absolute; right:10px; top:50%; transform:translateY(-50%);
@@ -6912,6 +6912,8 @@ var LAB = (function(){
     function syncFsUi(){
       if(fsNo && S.el && S.el.no) fsNo.textContent = S.el.no.textContent || '终端';
       if(fsTask && S.el && S.el.task) fsTask.textContent = S.el.task.textContent || '';
+      /* 更新全屏提示：Vim 激活时显示 Vim 状态 */
+      if(fsExit) fsExit.textContent = S && S.vim && S.vim.on ? '✕ Vim中Esc正常' : '✕ 退出全屏';
       if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
       setTimeout(function(){ if(S.el && S.el.cmd) S.el.cmd.focus(); }, 80);
     }
@@ -6934,8 +6936,12 @@ var LAB = (function(){
       if(document.fullscreenElement === term){ term.classList.add('term-fs'); syncFsUi(); }
       else { term.classList.remove('term-fs'); }
     });
+    /* Vim 激活时 Esc 交给 Vim（回普通模式），不退出全屏 */
     document.addEventListener('keydown', function(e){
-      if(e.key === 'Escape' && term.classList.contains('term-fs')){ if(!document.fullscreenElement) exitFs(); }
+      if(e.key === 'Escape' && term.classList.contains('term-fs')){
+        if(S && S.vim && S.vim.on) return; /* Vim 处理 Esc */
+        if(!document.fullscreenElement) exitFs();
+      }
     });
     window.addEventListener('resize', function(){ var h=parseInt(term.style.getPropertyValue('--term-h'),10)||TERM_DEF; if(h>maxH()) setH(maxH(),false); });
   }
