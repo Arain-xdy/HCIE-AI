@@ -326,7 +326,7 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 
 /* 终端主体 */
 .term{
-  --term-h:750px;
+  --term-h:520px;
   position:relative; background:#0b0f14; border:1px solid #1e2733;
   border-radius:0 0 12px 12px; font-family:ui-monospace,Consolas,"Courier New",monospace;
   font-size:13px; line-height:1.62; color:#c9d6e2; overflow:hidden;
@@ -438,12 +438,12 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 
 /* v9.16 终端拖拽条 + 全屏 */
 .term-grip{
-  height:28px; cursor:ns-resize; background:transparent;
+  height:16px; cursor:ns-resize; background:transparent;
   border:0; position:relative;
   display:flex; align-items:center; justify-content:center; user-select:none;
 }
-.term-grip .bar{ width:64px; height:5px; border-radius:3px; background:#2b3644; transition:all .15s; }
-.term-grip:hover .bar{ background:#44607c; width:80px; height:6px; }
+.term-grip .bar{ width:46px; height:4px; border-radius:2px; background:#2b3644; transition:background .15s; }
+.term-grip:hover .bar{ background:#44607c; }
 .term-grip.dragging .bar{ background:#5b8fc7; }
 .term-grip .fs-btn{
   position:absolute; right:10px; top:50%; transform:translateY(-50%);
@@ -463,18 +463,18 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 .term-fs-bar .fs-btn2.pri{ background:#4f46e5; border-color:#4f46e5; color:#fff; }
 .term-fs-bar .fs-btn2:hover{ filter:brightness(1.12); }
 
-.term:fullscreen, .term.term-fs{
+.term.term-fs{
   position:fixed !important; inset:0 !important;
   width:100vw !important; height:100vh !important;
   display:flex !important; flex-direction:column;
   margin:0 !important; background:#0b0f14; border:0; border-radius:0;
   overflow:hidden; z-index:9999;
 }
-.term:fullscreen .term-fs-bar, .term.term-fs .term-fs-bar{ display:flex; flex:0 0 auto; }
-.term:fullscreen .term-out, .term.term-fs .term-out{ max-height:none !important; flex:1 1 0; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
-.term:fullscreen .term-in, .term.term-fs .term-in{ flex:0 0 auto; }
-.term:fullscreen .vim, .term.term-fs .vim{ top:37px; border-radius:0; }
-.term:fullscreen .term-grip, .term.term-fs .term-grip{ display:none; }
+.term.term-fs .term-fs-bar{ display:flex; flex:0 0 auto; }
+.term.term-fs .term-out{ max-height:none !important; flex:1 1 0; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+.term.term-fs .term-in{ flex:0 0 auto; }
+.term.term-fs .vim{ top:37px; border-radius:0; }
+.term.term-fs .term-grip{ display:none; }
 .vim-empty{ color:#6b7c8f; }
 
 /* 检查结果 */
@@ -6049,18 +6049,6 @@ async function ghPush(){
     toast('✓ 已提交 ' + c.slice(0, 7) + '（访客约 1 分钟后可见）');
   }catch(e){
     ghErr('上传失败', e);
-    /* v9.16：公司内网 API 上传被拦截，自动降级为「导出 + 网页上传」 */
-    const isNetErr = /403|网络|代理|Blocked|Failed to fetch/.test(e.message || '');
-    if(isNetErr){
-      const payload = bankPayload();
-      download('data.json', payload, 'application/json');
-      toast('已自动导出 data.json（网络拦截了 API 上传）');
-      setTimeout(function(){
-        if(confirm('题库已导出。由于网络限制，请打开 GitHub 网页覆盖文件完成上传。\n\n点击「确定」打开网页上传')){
-          try{ window.open('https://github.com/Arain-xdy/HCIE-AI/edit/main/data.json', '_blank'); }catch(_){}
-        }
-      }, 1500);
-    }
   }finally{
     btn.disabled = false; btn.textContent = '上传'; paintSync();
   }
@@ -6862,7 +6850,7 @@ var LAB = (function(){
 
   /* ---------- v9.16 终端拖拽 + 全屏 ---------- */
   var TERM_KEY = 'hcai-term-h';
-  var TERM_DEF = 750;
+  var TERM_DEF = 520;
   function initTermGrip(){
     var grip = document.getElementById('termGrip');
     var term = document.getElementById('term');
@@ -6908,39 +6896,29 @@ var LAB = (function(){
     grip.addEventListener('pointercancel', stop);
     grip.addEventListener('dblclick', function(){ lastH = setH(TERM_DEF, true); });
 
-    /* 全屏 */
+    /* 全屏：纯 CSS 伪全屏（不依赖浏览器原生 fullscreen API，避免 Esc 冲突） */
     function syncFsUi(){
       if(fsNo && S.el && S.el.no) fsNo.textContent = S.el.no.textContent || '终端';
       if(fsTask && S.el && S.el.task) fsTask.textContent = S.el.task.textContent || '';
-      /* 更新全屏提示：Vim 激活时显示 Vim 状态 */
-      if(fsExit) fsExit.textContent = S && S.vim && S.vim.on ? '✕ Vim中Esc正常' : '✕ 退出全屏';
+      if(fsExit) fsExit.textContent = '✕ 退出全屏';
       if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
       setTimeout(function(){ if(S.el && S.el.cmd) S.el.cmd.focus(); }, 80);
     }
     function enterFs(){
       term.classList.add('term-fs'); syncFsUi();
-      try{ if(term.requestFullscreen && !document.fullscreenElement) term.requestFullscreen();
-        else if(term.webkitRequestFullscreen) term.webkitRequestFullscreen(); }catch(_){}
     }
     function exitFs(){
       term.classList.remove('term-fs');
-      try{ if(document.fullscreenElement && document.exitFullscreen) document.exitFullscreen();
-        else if(document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen(); }catch(_){}
       if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
     }
-    function isFs(){ return term.classList.contains('term-fs') || document.fullscreenElement === term; }
-    if(fsBtn) fsBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); if(isFs()) exitFs(); else enterFs(); });
+    if(fsBtn) fsBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); if(term.classList.contains('term-fs')) exitFs(); else enterFs(); });
     if(fsExit) fsExit.addEventListener('click', exitFs);
     if(fsCheck) fsCheck.addEventListener('click', function(){ exitFs(); setTimeout(function(){ var b=document.getElementById('btnCheck'); if(b) b.click(); },120); });
-    document.addEventListener('fullscreenchange', function(){
-      if(document.fullscreenElement === term){ term.classList.add('term-fs'); syncFsUi(); }
-      else { term.classList.remove('term-fs'); }
-    });
-    /* Vim 激活时 Esc 交给 Vim（回普通模式），不退出全屏 */
+    /* Vim 激活时 Esc 交给 Vim（回普通模式），不退出全屏；非 Vim 时 Esc 退出全屏 */
     document.addEventListener('keydown', function(e){
       if(e.key === 'Escape' && term.classList.contains('term-fs')){
-        if(S && S.vim && S.vim.on) return; /* Vim 处理 Esc */
-        if(!document.fullscreenElement) exitFs();
+        if(S && S.vim) return; /* Vim 处理 Esc */
+        exitFs();
       }
     });
     window.addEventListener('resize', function(){ var h=parseInt(term.style.getPropertyValue('--term-h'),10)||TERM_DEF; if(h>maxH()) setH(maxH(),false); });
