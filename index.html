@@ -6049,6 +6049,18 @@ async function ghPush(){
     toast('✓ 已提交 ' + c.slice(0, 7) + '（访客约 1 分钟后可见）');
   }catch(e){
     ghErr('上传失败', e);
+    /* v9.16：公司内网 API 上传被拦截，自动降级为「导出 + 网页上传」 */
+    const isNetErr = /403|网络|代理|Blocked|Failed to fetch/.test(e.message || '');
+    if(isNetErr){
+      const payload = bankPayload();
+      download('data.json', payload, 'application/json');
+      toast('已自动导出 data.json（网络拦截了 API 上传）');
+      setTimeout(function(){
+        if(confirm('题库已导出。由于网络限制，请打开 GitHub 网页覆盖文件完成上传。\n\n点击「确定」打开网页上传')){
+          try{ window.open('https://github.com/Arain-xdy/HCIE-AI/edit/main/data.json', '_blank'); }catch(_){}
+        }
+      }, 1500);
+    }
   }finally{
     btn.disabled = false; btn.textContent = '上传'; paintSync();
   }
