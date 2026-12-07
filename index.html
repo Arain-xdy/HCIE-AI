@@ -327,12 +327,15 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 /* 终端主体 */
 .term{
   --term-h:520px;
-  position:relative; background:#0b0f14; border:1px solid #1e2733;
+  position:relative; height:var(--term-h);
+  display:flex; flex-direction:column;
+  background:#0b0f14; border:1px solid #1e2733;
   border-radius:0 0 12px 12px; font-family:ui-monospace,Consolas,"Courier New",monospace;
   font-size:13px; line-height:1.62; color:#c9d6e2; overflow:hidden;
 }
 .term-out{
-  padding:12px 14px 4px; max-height:var(--term-h); min-height:180px; overflow-y:auto;
+  flex:1 1 0; min-height:0; overflow-y:auto;
+  padding:12px 14px 4px;
   white-space:pre-wrap; word-break:break-all;
 }
 .term-out::-webkit-scrollbar{ width:9px; }
@@ -348,7 +351,7 @@ body[data-theme="dark"] .lab-hint pre{ background:rgba(255,255,255,.08); }
 .to-file{ color:#79c0ff; }
 
 .term-in{
-  position:relative; display:block; padding:2px 14px 13px; min-height:24px;
+  position:relative; display:block; flex:0 0 auto; padding:2px 14px 13px; min-height:24px;
   border-top:1px solid #121a24;
   white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-all;
   font-family:inherit; font-size:13px; line-height:1.62;
@@ -503,7 +506,7 @@ body[data-theme="dark"] .lc-t code{ background:rgba(255,255,255,.09); }
 
 @media (max-width:720px){
   .term{ font-size:12px; }
-  .term-out{ max-height:340px; min-height:150px; }
+  .term-out{ min-height:150px; }
   .lab-bar .lab-task{ display:none; }
   .vim{ font-size:12px; }
 }
@@ -8003,7 +8006,7 @@ var LAB = (function(){
 
     if(item.term){
       body.classList.add('lab-mode');
-      S.el.term.style.display = 'block';
+      S.el.term.style.display = 'flex';
       load(item);
     } else {
       body.classList.remove('lab-mode');
@@ -8011,27 +8014,89 @@ var LAB = (function(){
     }
   }
 
+  /* 按题缓存终端状态：切题保留内容，点「清除」才重置本题 */
+  var cache = {};
+  function snapState(){
+    if(!S.item || !S.fs || !S.el) return null;
+    var v = S.vim;
+    return {
+      root: S.root, cwd: S.cwd, env: S.env,
+      fs: JSON.parse(JSON.stringify(S.fs)),
+      fs0: S.fs0 ? JSON.parse(JSON.stringify(S.fs0)) : null,
+      hist: S.hist.slice(),
+      outHTML: S.el.out.innerHTML,
+      cmdText: S.el.cmd.textContent || '',
+      vim: v ? JSON.parse(JSON.stringify({
+        path:v.path, existed:v.existed, lines:v.lines, row:v.row, col:v.col, mode:v.mode,
+        num:v.num, op:v.op, reg:v.reg, regLine:v.regLine, undo:v.undo, redo:v.redo,
+        search:v.search, dirty:v.dirty, anchor:v.anchor
+      })) : null,
+      vimMsg: S.el.vimMsg ? S.el.vimMsg.textContent : ''
+    };
+  }
+  function applyState(st){
+    S.root = st.root; S.cwd = st.cwd; S.env = st.env;
+    S.fs = st.fs;
+    S.fs0 = st.fs0 || JSON.parse(JSON.stringify(st.fs));
+    S.hist = st.hist.slice();
+    S.el.out.innerHTML = st.outHTML;
+    S.el.cmd.textContent = st.cmdText;
+    S.el.sug.hidden = true;
+    if(st.vim){
+      S.vim = st.vim;
+      S.el.vimName.textContent = base(st.vim.path);
+      S.el.vimTa.value = st.vim.lines.join('\n');
+      S.el.vim.classList.add('on');
+      S.el.term.classList.add('vim-on');
+      renderVim();
+      try{ setMode(st.vim.mode); }catch(e){}
+      vimMsg(st.vimMsg || '');
+      S.el.vimCmdbar.classList.remove('on');
+    } else {
+      S.vim = null;
+      S.el.vim.classList.remove('on');
+      S.el.vimCmdbar.classList.remove('on');
+      S.el.term.classList.remove('vim-on');
+      vimMsg('');
+    }
+    paintPS();
+    S.el.out.scrollTop = S.el.out.scrollHeight;
+    if(!st.vim){ try{ S.el.cmd.focus(); }catch(e){} }
+  }
+
   function load(item){
     var t = item.term;
+    /* 切换前保存上一题终端状态；强制重置时不保存 */
+    if(!S._forceFresh){
+      var prev = snapState();
+      if(prev && S.item) cache[S.item.id] = prev;
+    }
     S.item = item;
-    S.root = t.root;
-    S.cwd = t.root;  /* v9.3：初始目录统一为 exam01 根，不进入子目录 */
-    S.env = t.env || '';
-    S.fs = buildFS(t);
-    S.fs0 = JSON.parse(JSON.stringify(S.fs));
-    S.hist = [];
-    S.vim = null;
-    S.el.vim.classList.remove('on');
-    S.el.vimCmdbar.classList.remove('on');
-    S.el.out.innerHTML = '';
-    S.el.sug.hidden = true;
-    S.el.cmd.textContent = '';
-    out('练习环境已就绪（模拟机架 · 不是真机，命令与文件均为本地模拟）', 'to-dim');
-    out('输入 help 查看可用命令；Tab 补全命令名和文件名。', 'to-dim');
-    out('', 'to-dim');
-    paintPS();
-    (function(){ try{ requestAnimationFrame(syncCmdIndent); }catch(e){ setTimeout(syncCmdIndent, 0); } })();
-    S.el.cmd.focus();
+    var st = (!S._forceFresh) ? cache[item.id] : null;
+    S._forceFresh = false;
+    if(st){
+      applyState(st);
+    } else {
+      S.root = t.root;
+      S.cwd = t.root;  /* v9.3：初始目录统一为 exam01 根，不进入子目录 */
+      S.env = t.env || '';
+      S.fs = buildFS(t);
+      S.fs0 = JSON.parse(JSON.stringify(S.fs));
+      S.hist = [];
+      S.vim = null;
+      S.el.vim.classList.remove('on');
+      S.el.vimCmdbar.classList.remove('on');
+      S.el.term.classList.remove('vim-on');
+      S.el.out.innerHTML = '';
+      S.el.sug.hidden = true;
+      S.el.cmd.textContent = '';
+      out('练习环境已就绪（模拟机架 · 不是真机，命令与文件均为本地模拟）', 'to-dim');
+      out('输入 help 查看可用命令；Tab 补全命令名和文件名。', 'to-dim');
+      out('', 'to-dim');
+      paintPS();
+      (function(){ try{ requestAnimationFrame(syncCmdIndent); }catch(e){ setTimeout(syncCmdIndent, 0); } })();
+      S.el.cmd.focus();
+    }
     S.el.check.classList.remove('on');
     S.el.check.innerHTML = '';
     if(!item._ans0) item._ans0 = item.answer || '';
@@ -8541,6 +8606,8 @@ var LAB = (function(){
     ansOf: ansOf,
     reset: function(){
       if(!S.item || !S.item.term) return;
+      try{ delete cache[S.item.id]; }catch(e){}
+      S._forceFresh = true;
       load(S.item);
       try{ E.check.classList.remove('on'); }catch(e){}
       try{ E.hint.hidden = true; E.hintBtn.textContent = '💡 提示'; }catch(e){}
