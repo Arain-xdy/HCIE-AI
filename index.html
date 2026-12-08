@@ -754,4 +754,476 @@ kbd{background:var(--bg);border:1px solid var(--line);border-bottom-width:2px;bo
     <button class="btn pri mini" id="btnGhPush" title="把当前题库上传到 GitHub">上传</button>
     <button class="ghost-btn btn mini" id="btnGhHist" title="查看历史版本 / 回滚">历史</button>
     <button class="ghost-btn btn mini" id="btnGhCfg" title="GitHub 设置">⚙</button>
-  <
+  </div>
+  <div class="dw-body">
+    <div class="dw-list">
+      <div class="dw-list-h">
+        <input id="dwSearch" placeholder="搜题…">
+        <button id="btnDwAdd" title="在当前题后插入">＋</button>
+      </div>
+      <div class="dw-items" id="dwItems"></div>
+    </div>
+    <div class="dw-form">
+      <div class="frow">
+        <label>题号<input type="text" id="eNo" placeholder="1.1"></label>
+        <label>章节<select id="eCh"></select></label>
+      </div>
+      <label>标题<input type="text" id="eTitle" placeholder="请简述…（3分）"></label>
+      <label>题面补充（Markdown，可留空）<textarea id="eBody"></textarea></label>
+      <label>答案（Markdown）<textarea id="eAns"></textarea></label>
+      <label>提示 / 解题思路 <span class="lbl-tip" title="Markdown 格式。用 *** 或 {{ }} 包住需要填写或修改的红色内容">Markdown · *** / {{ }} 标红</span><textarea id="eHint"></textarea></label>
+      <div class="dw-foot">
+        <button class="btn line mini" id="btnEDel">删除本题</button>
+        <span class="srs" id="eTip">改动即时生效并自动保存</span>
+        <button class="btn pri mini" id="btnEGoto">在练习页打开</button>
+      </div>
+    </div>
+  </div>
+</div>
+<input type="file" id="dwFile" accept=".json,application/json" style="display:none">
+
+<div class="pvbar" id="pvbar">
+  <span>👁 正在预览历史版本 <b id="pvSha">—</b>（不会自动保存）</span>
+  <button class="btn pri mini" id="btnPvApply">回滚到此版本</button>
+  <button class="ghost-btn btn mini" id="btnPvExit">退出预览</button>
+</div>
+
+<div class="sheet-mask" id="cfgMask">
+  <div class="sheet" style="width:min(560px,100%)">
+    <div class="sheet-h"><b>⚙ GitHub 同步设置</b></div>
+    <div class="sheet-b">
+      <div class="cfg-row"><label>仓库所有者（owner）</label><input type="text" id="ghOwner" placeholder="Arain-xdy"></div>
+      <div class="cfg-row"><label>仓库名（repo）</label><input type="text" id="ghRepo" placeholder="HCIE-AI"></div>
+      <div class="cfg-row"><label>分支（branch，留空自动检测）</label><input type="text" id="ghBranch" placeholder="main"></div>
+      <div class="cfg-row"><label>题库文件路径</label><input type="text" id="ghPath" placeholder="data.json"></div>
+      <div class="cfg-row"><label>API 代理（可选）</label><input type="text" id="ghProxy" placeholder="如 https://ghproxy.net/ ，留空直连"></div>
+      <div class="cfg-row"><label>Personal Access Token（只存在本机浏览器，切勿提交到仓库）</label><input type="password" id="ghToken" placeholder="github_pat_..."></div>
+      <div class="cfg-note">
+        Token 权限只需 <b>Contents: Read and write</b>，仓库范围只勾这一个仓库，有效期建议 90 天。<br>
+        Token 存在你当前浏览器的本地存储里，<b>不会出现在网页源码或仓库中</b>；换设备需要各自填一次。
+      </div>
+      <div class="cfg-note" id="cfgStatus" style="margin-top:8px">点「检测仓库」可以验证 owner/repo 与网络是否正常。</div>
+    </div>
+    <div class="sheet-f">
+      <button class="btn line" id="btnCfgTest">检测仓库</button>
+      <button class="btn line" id="btnCfgClose">关闭</button>
+      <button class="btn pri" id="btnCfgSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-mask" id="histMask">
+  <div class="sheet" style="width:min(640px,100%)">
+    <div class="sheet-h"><b>🕘 data.json 版本历史</b><span class="srs" id="histTip">点一条即可预览</span></div>
+    <div class="sheet-b" id="histBody" style="max-height:60vh">
+      <div class="srs">加载中…</div>
+    </div>
+    <div class="sheet-f">
+      <button class="btn line" id="btnHistClose">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-mask" id="bulkMask">
+  <div class="sheet" style="width:min(780px,100%)">
+    <div class="sheet-h"><b>📥 批量导入题目</b><span class="srs" id="bulkN">—</span></div>
+    <div class="sheet-b" style="max-height:72vh">
+      <div class="cfg-row">
+        <label>导入到题库</label>
+        <select id="bulkTarget" style="width:100%;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:13px"></select>
+      </div>
+      <div class="cfg-row">
+        <label>选择文件（.csv / .tsv / .txt / .json）</label>
+        <div class="bulk-row" style="margin:0">
+          <button class="btn line mini" id="bulkPickFile">选择文件…</button>
+          <button class="btn line mini" id="bulkTplCsv">下载 CSV 模板</button>
+          <button class="btn line mini" id="bulkTplJson">下载 JSON 模板</button>
+          <span class="srs" id="bulkFileName">未选择文件</span>
+        </div>
+      </div>
+      <div class="cfg-row">
+        <label>粘贴内容（可直接从 Excel 复制多列过来）</label>
+        <textarea id="bulkText" placeholder="题号&#9;章节&#9;题目&#9;答案&#10;1.1&#9;第1章 人工智能选型&#9;请简述华为 AI 方案的三个层次&#9;1) 硬件层
+2) 平台层
+3) 应用层"></textarea>
+      </div>
+      <div class="bulk-hint">
+        <b>支持两种格式</b><br>
+        ① <b>表格文本</b>（CSV / TSV / 用 | 分隔）：<code>题号,章节,题目,答案</code>，首行可以是表头（自动识别并跳过）；
+        列数可以是 4 列 / 3 列(题号,题目,答案) / 2 列(题目,答案)。<br>
+        ② <b>JSON</b>：<code>{"chapters":{"1":"第1章 …"},"items":[{"id":1,"chapter":1,"question":"1.1 …","answer":"…"}]}</code><br>
+        ③ 单元格内换行用 <code>\n</code> 表示；行首 <code>#</code> 开头的整行会被忽略（可写注释）。
+      </div>
+      <div class="bulk-row">
+        <label class="srs" style="display:flex;align-items:center;gap:6px">
+          <input type="checkbox" id="bulkAppend" checked> 追加到现有题目（不勾选 = 替换整个题库）
+        </label>
+        <span class="bb-sp"></span>
+        <button class="btn line mini" id="bulkPreviewBtn">解析预览</button>
+      </div>
+      <div class="bulk-prev" id="bulkPrev"></div>
+    </div>
+    <div class="sheet-f">
+      <button class="btn line" id="bulkClose">关闭</button>
+      <button class="btn pri" id="bulkDo">开始导入</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="bulkFile" accept=".csv,.tsv,.txt,.json,text/plain,application/json" style="display:none">
+
+<div id="labNetHint" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:70px;z-index:9999;max-width:92vw;padding:8px 14px;border-radius:999px;background:#fff3cd;color:#7a5c00;border:1px solid #ffe08a;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.12);align-items:center;gap:8px"><span></span><b style="cursor:pointer;color:#0a7;display:none">重试</b></div>
+<div class="toast" id="toast"></div>
+
+<script type="application/json" id="bankData">[{"id":1,"chapter":1,"question":"1.1 计算embedding层参数数量（3分）\n请根据下面提供的数据，计算embedding层的参数数量，以B为单位，写出公式和最终的结果。\n| 模型 | 向量维度 | 词表大小 | 隐藏层数量 | 模型大小 |\n|---|---|---|---|---|\n| 模型A | 4096 | 32000 | 40 | 8B |\n| 模型B | 6656 | 32000 | 52 | 12B |","answer":"**公式：**embedding层的参数数量=嵌入维度×词表大小\n**计算结果：**\n模型A embedding层参数数量\n4096*32000 = 0.13B\n模型B embedding层参数数量\n6656*32000 = 0.21B"},{"id":2,"chapter":1,"question":"1.2 参数量计算（3分）\n公司领导预计选择一个参数量200B，token2T的大模型进行预训练处理，在30天内计算完成，现有3款设备进行选型，请根据你的理解进行选型。\n| 设备名称 | 设备/卡数量 | 单卡显存 | 单卡算力 |\n|---|---|---|---|\n| 设备A | 8 | 40G | 312TFlops |\n| 设备B | 8 | 80G | 216Tflops |\n| 设备C | 8 | 80G | 1000TFlops |","answer":"设备选型理由：\n选择设备C作为训练的服务器。单卡显存高，可以更好处理训练时参数；算力高，运行速度快。\n完成训练总时间：\n训练时间（秒） = 8 * 训练的token数量*模型参数量/（卡数*单卡算力*显卡利用率）\n训练时间（天） = 8 * 训练的token数量*模型参数量/（卡数*单卡算力*显卡利用率*3600*24）\n给定训练时长，如何计算所需卡的数量：\n卡数 = 8 * 训练的token数量*模型参数量/（训练时间（天）*单卡算力*显卡利用率*3600*24）\n=8*2*(10**12)*200*(10**9)/(30*1000*(10**12)*0.45*3600*24)\n=2744张卡=343台设备C服务器"},{"id":3,"chapter":1,"question":"1.3 请简述算子开发的流程（3分）\n> **流程：** 算子分析","answer":"分析算子的数学表达式、输入输出的计算逻辑，确定需调用的Ascend接口"},{"id":4,"chapter":1,"question":"1.3 请简述算子开发的流程（3分）\n> **流程：** 核函数开发","answer":"完成环境准备和初步算子分析后，用Ascend C开发核函数"},{"id":5,"chapter":1,"question":"1.3 请简述算子开发的流程（3分）\n> **流程：** NPU运行验证","answer":"将开发好的算子在NPU上运行，检查算子的适配性与亲和度"},{"id":6,"chapter":1,"question":"1.4 并行处理方式（3分）\n> **并行方式：** 模型并行","answer":"若用户在训练过程中，遇到显存占用过高，甚至超出处理器显存限制，或者面临训练时间过长的问题，可开启模型并行，以此降低单设备显存占用，加快训练速度。\n张量并行是模型并行的一种具体形式。它通过对张量（tensor）进行拆分，将原本一次的张量计算分散到多台设备上并行开展，最后把各设备的计算结果合并为目标张量。"},{"id":7,"chapter":1,"question":"1.4 并行处理方式（3分）\n> **并行方式：** 流水线并行","answer":"在训练模型时，为降低单个设备的存储开销，提升计算效率，减少内存消耗，可将模型加载到多块显卡上进行流水线并行操作。\n1. 把整个网络划分为不同阶段，每个阶段安排在不同的设备上。各阶段以流水分批的方式工作，如同“接力”一般实现并行计算。\n2. 正向计算时，每台机器完成本机器上的矩阵乘法（matmul）计算后，通过通信算子将结果发送给下一台机器；同时，下一台机器通过通信算子接收上一台机器的计算结果，并立即开始本机器的矩阵乘法计算。\n3. 反向计算时，最后一台机器计算完梯度后，将结果发送给上一台机器；上一台机器收到梯度结果后，随即开始本机器的反向计算。"},{"id":8,"chapter":1,"question":"1.4 并行处理方式（3分）\n> **并行方式：** Ascend自适应重计算","answer":"该方法尤其适用于训练阶段，特别是在重计算模式下NPU内存仍有较大剩余空间，用户希望进行更细粒度的重计算以追求更优训练性能的场景。\n1. 重计算机制：在训练过程中，不保存前向传播（forward）的输出结果，而是在反向传播（backward）需要时重新进行计算，以此减少显存占用，避免显存溢出。\n2. 动态策略选择：依据实时显存状态和训练内存信息，智能挑选最优的重计算方案。\n3. 内存管理集成：借助NPU PluggableAllocator接口管理显存，结合swap功能在NPU和CPU之间迁移张量，防止训练中断。\n4. 智能灵活：可动态调整重计算策略，无需手动配置。\n5. 性能提升：在Llama2模型中，性能提升约12%-16%。\n6. 兼容性限制：与完全重计算、独立调度流水线等特性不兼容。\n7. 使用便携：通过设置环境变量和简单参数即可使用。"},{"id":9,"chapter":1,"question":"1.5 模型训练微调排查思路（3分）\n> **现象：** NPU利用率低","answer":"算子不亲和，替换NPU专用算子，提升并行度，增大BatchSize或使用梯度累积。"},{"id":10,"chapter":1,"question":"1.5 模型训练微调排查思路（3分）【考试时这个题可能是1.3题。杭州考场答题卡上可能没该题的表格，需要自己补充表格，考完一定要认真检查】\n> **现象：** NPU利用率周期性变为0","answer":"网络带宽瓶颈，需异步执行评估/保存（后台线程）。减少同步点频率，如每N个Step保存一次。使用连续数据流，如TFRecord/Petrel OSS流式读取。"},{"id":11,"chapter":1,"question":"1.5 模型训练微调排查思路（3分）【考试时这个题可能是1.3题。杭州考场答题卡上可能没该题的表格，需要自己补充表格，考完一定要认真检查】\n> **现象：** Loss出现NaN","answer":"1.数据检查\n输入数据：检查原始数据或预处理后的数据是否存在异常值。\n数据增强：确认数据增强操作是否引入数值溢出。\n2.模型初始化和参数\n权重初始化：验证网络初始化是否合理，避免某层因初始值过大导致梯度爆炸。\n激活函数：检查是否存在梯度消失，爆炸的激活函数。\n3.梯度分析\n梯度裁剪：在反向传播前添加梯度裁剪，限制梯度幅度。\n梯度监控：输出各层梯度的均值，最大值，定位异常层。\n4.混合精度训练\n损失缩放：在使用fp16进行训练时，检查损失缩放参数是否合理，避免小数计算下溢为0。\nNPU算子兼容性：确认混合精度支持的算子是否覆盖模型所有层操作。\n5.硬件适配性\nNPU算子异常：通过昇腾profiler工具检查是否存在不兼容的算子或计算溢出。 \n内存溢出：监控NPU内存占用，排查因计算错误导致梯度爆炸。\n6.简化验证\n最小复现：极简的数据或模型子结构逐步训练，定位问题模块。\n固定随机种子：确保实验的可复现性，排除随机性干扰。"},{"id":12,"chapter":1,"question":"1.6 简述使用的设备和作用（2分）\n> **方式：** 一台服务器多人使用","answer":"Ascend Docker Runtime（昇腾容器运行时）\n用于为所有的训练或推理作业提供昇腾AI处理器（Ascend NPU）容器化支持，使用户AI作业能够以Docker容器的方式平滑运行在昇腾设备之上。 "},{"id":13,"chapter":1,"question":"1.6 简述使用的设备和作用（2分）\n> **方式：** 一张显卡多人进行训练和推理","answer":"Ascend Virtual Instance（昇腾虚拟化实例）\n通过资源虚拟化的方式将物理机或虚拟机配置的NPU（昇腾AI处理器）切分为若干份vNPU（虚拟 NPU）挂载到容器中使用；虚拟化管理方式能够统一不同规格资源的分配和回收处理，满足多用户反复申请/释放的资源操作请求。 "},{"id":14,"chapter":1,"question":"1.7 模型迁移分析（3分）\n> **过程：** 模型选取","answer":"1. 调研业务需求场景，选取主流仓库模型。\n2. 保证选取的模型在第三方平台（如GPU）可成功运行。\n3. 明确迁移前模型运行的硬件型号、精度、性能基线。从权威网站或数据平台获取源模型的性能值基线，或在三方平台实测性能基线。"},{"id":15,"chapter":1,"question":"1.7 模型迁移分析（3分）\n> **过程：** 迁移可行性分析","answer":"1. 准备NPU环境，获取模型的源码、权重和数据集等文件。\n2. 使用迁移分析工具采集目标网络中的模型/算子清单，识别第三方库及目标网络中算子支持情况，分析模型迁移的可行性。\n3. 模型迁移需要符合模型选取与约束说明"},{"id":16,"chapter":1,"question":"1.7 模型迁移分析（3分）\n> **过程：** 性能数据采集与评测","answer":"1. 在NPU环境上，使用性能分析工具介绍对模型进行性能拆解。\n2. 基于性能拆解结果，分析性能瓶颈模块，参照对应性能的概念进行模块分类，明确性能优化方向。"},{"id":17,"chapter":2,"question":"2.1 除人工构建缺陷外，还有哪些自动构建技术，写出其原理（自由4选2）（2分）\n> **方式：** 人工构建","answer":"**局限性:** 工作量大、多样性不足、管理难度高"},{"id":18,"chapter":2,"question":"2.1 除人工构建缺陷外，还有哪些自动构建技术，写出其原理（自由4选2）（2分）\n> **方式：**\n> **原理：**","answer":"SELF-QA\n以一段语料作为背景知识，使用提示（Prompt）让LLM根据背景知识生成一系列指令问题，然后再以该语料为背景知识，让LLM进行阅读理解并回答上一步提出的问题"},{"id":19,"chapter":2,"question":"2.1 除人工构建缺陷外，还有哪些自动构建技术，写出其原理（自由4选2）（2分）\n> **方式：**\n> **原理：**","answer":"SELF-ALIGN\nSELF-ALIGN需要约200条种子数据、16条生成原则和5个原则示例，原则和示例固定，采用论文给定内容即可。该方法可提升“道德”“有帮助”等方面的生成指令的质量，还扩展了self-instruct已生成对抗指令。"},{"id":20,"chapter":2,"question":"2.2 NLP分词（四个都必考，需要全部记忆背诵）（2分）\n> **方式：** 词粒度\n> **优点：** \n> **缺点：**","answer":"**优点：**\n保留语义独立性\n\n**缺点：**\n1.对于中文等语言，会受分词方式的影响。\n2.若基于词构建词汇表，因长尾现象，词汇表可能超大，大词汇表对应的模型需使用大的embedding层，增加内存和时间复杂度。\n3.为平衡第2点，词表通常不会太大，但会产生OOV（Out-of-Vocabulary，词汇库外）问题。"},{"id":21,"chapter":2,"question":"2.2 NLP分词（四个都必考，需要全部记忆背诵）（2分）\n> **方式：** 字符粒度\n> **优点：** \n> **缺点：**","answer":"**优点：**\n1.词表规模相对较小（通常仅几十甚至几百）。\n2.词汇外（未知）标记（token）少很多，因为每个单词可由字符构建而成。\n\n**缺点：**\n1.Tokenizer处理后得到的字符表示意义不大，每个字符本身语义较少。例如，学习字母“t”的有意义表述比学习单词“today”困难得多。因此，基于字符的Tokenizer往往会导致性能损失。\n2.采用基于单词的Tokenizer时，单词只是单个标记，但转换为字符时，很容易变成10个或更多的token。"},{"id":22,"chapter":2,"question":"2.2 NLP分词（四个都必考，需要全部记忆背诵）（2分）\n> **方式：** 子词粒度\n> **优点：** \n> **缺点：**","answer":"**优点：**\n1.常用词不拆分为更小的子词，低频词分解为有意义的子词，可使用较小词表实现较好覆盖，几乎没有未知token。例如：“football”可能被视为低频词，可分解为“foot”和“ball”。“foot”和“ball”作为独立子词出现频率可能更高，且“football”的含义由“foot”和“ball”复合而成。\n2.Tokenizer使模型具有合理词表规模，能学习有意义的表述。此外，基于子词的Tokenizer通过将单词分解为已知子词，可让模型处理从未见过的单词。\n\n**缺点：**\n1.处理效率低。\n2.语义信息不明确。"},{"id":23,"chapter":2,"question":"2.2 NLP分词（四个都必考，需要全部记忆背诵）（2分）\n> **方式：** BPE\n> **优点：** \n> **缺点：**","answer":"**优点：**\n1. 自动构建词表：BPE算法可自动构建词表，无需手动定义，简化了分词前的准备工作。\n2. 处理OOV问题：BPE算法能处理未登录词（Out-of-Vocabulary,OOV）问题，通过合并频繁出现的字符序列生成新词汇，避免传统分词方法可能出现的OOV问题。\n3. 灵活性高：BPE算法能灵活识别和生成复杂词组，适用于不同领域和语种的文本处理任务。\n4. 减少数据冗余：通过合并频繁出现的字符序列，BPE算法可减少文本中的重复内容，实现数据压缩，降低训练模型的冗余。\n\n**缺点：**\n1. 参数增加：使用BPE分词后，输入文本长度可能增加，导致模型需学习的参数增多，使模型训练更耗时耗力。\n2. 语义信息损失：BPE基于字符或子词的合并，可能使一些单字符或单字在缺乏足够上下文时失去原有语义信息。\n3. 输入长度增加：BPE虽能处理OOV问题，但可能导致输入文本长度增加，进而增加模型的输入长度和复杂性。"},{"id":24,"chapter":2,"question":"2.3 还有哪些数据预处理的操作，写出其具体作用（自由7选4）（2分）\n> **流程：**\n> **具体作用：**","answer":"| 流程 | 具体作用 |\n|---|---|\n| 过滤及去重（粗） | 对于 Web 数据，可以采用 URL 过滤 + 页面过滤 + hash 去重，也可针对特定 URL 的页面进行过滤 |\n| 模糊重复数据删除 | 计算 n-gram 重复率，过滤重复页面 |\n| 数据滤毒 & 隐私处理 | 匹配敏感词，基于规则识别个人邮箱、电话等隐私数据，进行替换 |\n| 数据提纯 | 正则匹配导航栏关键字，删除无关段落 |\n| 数据去重 | 依据段落数及其长度过滤短页面 |"},{"id":25,"chapter":3,"question":"3.1 迁移分析支持度可以从哪四个角度进行分析？（2分）","answer":"| 角度 | 说明 |\n|---|---|\n| 1、算子支持情况分析 | torch 算子分析：用户提供待分析 PyTorch 训练脚本，可以快速获得训练脚本中不支持的 torch API 和 cuda API 信息 |\n| 2、三方库套件分析 | 用户提供待分析的三方库套件源码，可以快速获得源码中不支持的 API 和 cuda 信息 |\n| 3、动态 shape 分析 | 用户提供待分析 PyTorch 训练脚本，可以快速获得训练脚本中动态 shape 信息 |\n| 4、亲和 API 分析 | 用户提供待分析 PyTorch 训练脚本，可以快速获得训练脚本中包含的可被替换为亲和 API 的原生 API 信息 |"},{"id":26,"chapter":3,"question":"3.2 模型脚本迁移VS模型训练适配区别（1分）","answer":"> **模型脚本迁移：** 如何把三方平台上的PyTorch模型代码映射到昇腾设备上。推荐使用自动迁移，通过导入一键迁移库的形式，将三方平台上的代码映射为昇腾设备代码。\n> **模型训练适配：** 迁移后的优化阶段，需配置环境变量、调整超参数、优化内存/通信性能，并针对NPU特性（如精度敏感、梯度裁剪）提升训练效率与稳定性。\n> 简言之，迁移解决“能运行”，适配实现“高效稳定运行”。"},{"id":27,"chapter":3,"question":"3.2 什么是模型训练适配（2分）","answer":"模型训练适配是在模型代码迁移至昇腾NPU后，针对硬件特性进行的深度优化与配置，目的是提升训练效率和稳定性。具体包括： \n环境适配：设置NPU专属环境变量、依赖库及启动脚本；\n性能调优：优化内存管理、通信效率，调整超参数（如学习率、批次大小）；\n稳定性保障：通过梯度裁剪、混合精度训练、异常值检测（如NaN/溢出）避免训练崩溃；\n硬件特性适配：利用NPU高并发、低延迟特性，优化算子计算与并行策略。\n本质是通过软硬件协同优化，使模型在NPU上达到与GPU相当或更优的训练效果。"},{"id":28,"chapter":4,"question":"4.1.1 微调技术 （3分）\n> **微调技术：** Prefix tuning\n> **思路：**\n> **可训练参数插入位置：**","answer":"| 项目 | 内容 |\n|---|---|\n| 思路 | 在每一个 Transformer 层都带上一些 virtual token 作为前缀，以适应不同的任务。 |\n| 可训练参数插入位置 | 每一层的 Prefix 向量（K 和 V 前） |"},{"id":29,"chapter":4,"question":"4.1.1 微调技术 （3分）\n> **微调技术：** P-tuning\n> **思路：**\n> **可训练参数插入位置：**","answer":"| 项目 | 内容 |\n|---|---|\n| 思路 | 将 Prompt 转换为可以学习的 Embedding 层，并用 MLP+LSTM 的方式对 Prompt Embedding 做一层处理。相比 Prefix Tuning，仅在输入层加入可微的 virtual token；P-tuning的virtual token 的位置也不一定是前缀，插入位置可选。 |\n| 可训练参数插入位置 | 输入层 Prompt 向量 + LSTM/MLP 编码器 |"},{"id":30,"chapter":4,"question":"4.1.1 微调技术 （3分）\n> **微调技术：** P-tuning V2\n> **思路：**\n> **可训练参数插入位置：**","answer":"| 项目 | 内容 |\n|---|---|\n| 思路 | 在每一个 Transformer 层都加入 Prompt token 作为输入，引入多任务学习，针对不同任务采用不同的提示长度；回归传统分类标签范式，而不是映射器。 |\n| 可训练参数插入位置 | 每一层的 Prompt 向量 |"},{"id":31,"chapter":4,"question":"4.2 Lora技术的优点和原理（1分）","answer":"**优点：**\n1.将BA加到W上可以消除推理延迟。\n2.可以通过可插拔的形式切换到不同的任务。\n3.设计的比较好，简单且效果好。\n**原理：** 通过低秩分解来模拟参数的改变量，从而以极小的参数量来实现大模型的间接训练"},{"id":32,"chapter":4,"question":"4.5 写出下面多机微调代码区别和注意事项（1分）","answer":"**代码区别：**\n使用msrun方式拉起\nPython运行的代码脚本写到双引号中\n**注意事项：**\n多机多卡执行脚本进行分布式训练需要分别在不同节点运行脚本，并将参数MASTER_ADDR设置为主节点的ip地址，所有节点设置的ip地址相同，不同节点之间仅参数NODE_RANK不同。"},{"id":33,"chapter":4,"question":"4.6 将运行的模型使用其他算力运行时，存储模型参数时，会保留设备的型号等信息，具体应该怎么保存，操作时应该注意什么？（1分）","answer":"**注意事项：**\n使用torch.save()存模型前，务必先把参数移到CPU（model.cpu()或m.state_dict().cpu()），避免把显存里的设备号、CUDA版本等硬件信息写进文件，否则换机加载会因设备不匹配直接报错。\n**操作步骤：**\n模型训练完成后，用户可以通过PyTorch提供的接口保存模型文件（pth文件和pth.tar文件）用于在线推理；或将模型导出ONNX模型，然后通过ATC工具将其转换为适配昇腾AI处理器的.om文件用于离线推理。"},{"id":34,"chapter":5,"question":"5.1 推理参数说明 （3分）\n介绍参数的具体作用\n> **参数名称：** top_k\n> **作用：**\n> **影响：**","answer":"| 项目 | 内容 |\n|---|---|\n| 作用 | 用于限制仅考虑概率最高的 k 个候选输出。 |\n| 影响 | K 值低时文本更呆板；K 值高时多样性增加，但可能引入低概率怪词。一般与 top_p 二选一或同时使用（遵循更严格的参数）。 |"},{"id":35,"chapter":5,"question":"5.1 推理参数说明 （3分）\n介绍参数的具体作用\n> **参数名称：** temperature\n> **作用：**\n> **影响：**","answer":"| 项目 | 内容 |\n|---|---|\n| 作用 | 控制AI回答的随机性或创造性，取值范围为0到2，未指定时默认值为1。 |\n| 影响 | 0到1区间内，值越小分布越“尖”，几乎总是选择最高概率词，输出死板；值越大分布越“平”，采样更随机，创造性高但可能不通顺；大于2时易出现乱码。 |"},{"id":36,"chapter":5,"question":"5.1 推理参数说明 （3分）\n介绍参数的具体作用\n> **参数名称：** Repetition_penalty\n> **作用：**\n> **影响：**","answer":"| 项目 | 内容 |\n|---|---|\n| 作用 | 是控制生成文本重复程度的关键参数，适当调整可有效提升文本的多样性和可读性。 |\n| 影响 | 1.0时无惩罚；大于1时，值越大越“排斥”重复，可显著减少逐字复读；但大于1.3后可能会避开常见搭配，使语句别扭。通常1.05到1.2为安全范围。 |"}]</script>
+<script type="application/json" id="bankChapters">
+{
+ "1": "第1章 人工智能选型及流程梳理",
+ "2": "第2章 数据工程",
+ "3": "第3章 模型迁移",
+ "4": "第4章 模型微调",
+ "5": "第5章 大模型推理"
+}
+</script>
+<script>
+/* ================= 数据（多题库模型） ================= */
+const BUILTIN_JSON = document.getElementById('bankData').textContent;
+const BUILTIN_CH = document.getElementById('bankChapters').textContent;
+const BANK_V = 12;                              /* 内置真题题库版本：本地缓存低于此版本就丢弃，改用页面内置 */
+
+const INTERVALS = [1,2,4,7,15,30,60];          // 艾宾浩斯复习间隔（天）
+const DAY = 86400000;
+const KEY = 'hcai-drill-v3';
+const BANK_KEY = KEY + '-bank';                // 旧版单题库存储（仅迁移用）
+const BANKS_KEY = KEY + '-banks';              // 新版多题库存储
+const GH_KEY = KEY + '-gh';
+const bankMeta = { dirty: false, sha: '', remote: '' };
+
+/* BANKS[i] = { id, name, chapters, items }；DATA / CH_NAMES 始终指向当前题库 */
+let BANKS = [];
+let activeBank = '';
+let DATA = [];
+let CH_NAMES = {};
+
+function uid(p){ return (p || 'bk') + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function bankById(id){ for(let i = 0; i < BANKS.length; i++) if(BANKS[i].id === id) return BANKS[i]; return null; }
+function curBank(){ return bankById(activeBank) || BANKS[0] || null; }
+function isLabBank(){ const b = curBank(); return !!(b && (b.kind === 'lab' || b.id === 'lab')); }
+function syncRefs(){ const b = curBank(); if(b){ DATA = b.items; CH_NAMES = b.chapters; } }
+function newBank(name, chapters, items){
+  return { id: uid('bk'), name: name || '未命名题库', chapters: chapters || {}, items: items || [] };
+}
+
+/* GitHub 同步配置（token 只存在浏览器本地） */
+let gh = (function(){
+  const d = { owner: 'Arain-xdy', repo: 'HCIE-AI', branch: '', path: 'data.json', token: '', proxy: '' };
+  try{
+    const s = JSON.parse(localStorage.getItem(GH_KEY) || 'null');
+    if(s) Object.assign(d, s);
+  }catch(e){}
+  return d;
+})();
+function saveGH(){
+  try{ localStorage.setItem(GH_KEY, JSON.stringify(gh)); }catch(e){}
+}
+
+/* 内置真题题库（页面自带） */
+function builtinMainBank(){
+  let items = JSON.parse(BUILTIN_JSON);
+  let chapters = JSON.parse(BUILTIN_CH);
+  let name = 'HCIE-AI 真题';
+  try{
+    const old = JSON.parse(localStorage.getItem(BANK_KEY) || 'null');
+    if(old && Array.isArray(old.items) && old.items.length){
+      items = old.items;
+      if(old.chapters) chapters = old.chapters;
+      name = 'HCIE-AI 真题（本地）';
+      bankMeta.dirty = !!old.dirty;
+      bankMeta.sha = old.sha || '';
+      bankMeta.remote = old.remote || '';
+    }
+  }catch(e){}
+  const b = newBank(name, chapters, items);
+  b.id = 'main';
+  return b;
+}
+
+/* 载入：新版多题库 -> 旧版单题库 -> 页面内置 */
+(function initBanks(){
+  let loaded = null;
+  try{ loaded = JSON.parse(localStorage.getItem(BANKS_KEY) || 'null'); }catch(e){}
+  if(loaded && Array.isArray(loaded.banks) && loaded.banks.length){
+    BANKS = loaded.banks.map(function(b){
+      return {
+        id: b.id || uid('bk'),
+        name: b.name || '未命名题库',
+        kind: b.kind || undefined,
+        version: b.version,
+        chapters: b.chapters || {},
+        items: Array.isArray(b.items) ? b.items : (Array.isArray(b.data) ? b.data : [])
+      };
+    });  /* 保留本地实验题库（含用户编辑）；仅当内置版本更高时由 ensureLab 覆盖 */
+    /* 内置真题升级后，本地缓存的旧 main 一律丢弃，避免不同浏览器看到不同题库 */
+    if((loaded.bankV || 0) < BANK_V){
+      BANKS = BANKS.filter(function(b){ return b.id !== 'main'; });
+      BANKS.unshift(builtinMainBank());
+    }
+    window.__wantBank = loaded.active || null;
+    activeBank = bankById(loaded.active) ? loaded.active : (BANKS[0] ? BANKS[0].id : 'main');
+    bankMeta.dirty = !!loaded.dirty;
+    bankMeta.sha = loaded.sha || '';
+    bankMeta.remote = loaded.remote || '';
+  } else {
+    BANKS = [builtinMainBank()];
+    activeBank = BANKS[0].id;
+  }
+  syncRefs();
+})();
+
+/* 实验上机题库：页面内置常量，按 version 决定是否覆盖本地旧版 */
+/* v9.19：tree 共享基线展开（labData.treeBase + 每题差集） */
+function expandLabTree(lab){
+  var base = lab && lab.treeBase;
+  if(!base) return lab;
+  (lab.items || []).forEach(function(it){
+    var t = it && it.term; if(!t) return;
+    if(t.tree) return;
+    if(t.treeNone){ t.tree = {d: [], f: []}; delete t.treeNone; return; }
+    var md = t.treeMinusD || [], mf = t.treeMinusF || [];
+    t.tree = {
+      d: (base.d || []).filter(function(x){ return md.indexOf(x) < 0; }),
+      f: (base.f || []).filter(function(x){ return mf.indexOf(x) < 0; })
+    };
+    delete t.treeMinusD; delete t.treeMinusF;
+  });
+  return lab;
+}
+
+function ensureLab(){
+  let lab = window.LAB_SRC || null;          /* v9.21：优先用联网加载的实验题库 */
+  if(!lab){
+    const el = document.getElementById('labData');
+    if(!el) return false;
+    try{ lab = JSON.parse(el.textContent); }catch(e){ return false; }
+  }
+  if(!lab || !Array.isArray(lab.items)) return false;
+  expandLabTree(lab);
+  const i = BANKS.findIndex(function(b){ return b.id === 'lab'; });
+  const builtinVer = lab.version || 0;
+  if(i < 0){
+    BANKS.push(lab);                              /* 首次：用页面内置实验题库 */
+  } else {
+    const localVer = BANKS[i].version || 0;
+    if(builtinVer > localVer){ BANKS[i] = lab; }  /* 内置版本升级才覆盖 */
+    else if(!BANKS[i].kind){ BANKS[i].kind = 'lab'; }  /* 否则保留本地（含用户编辑） */
+  }
+  if(window.__wantBank && bankById(window.__wantBank)){ activeBank = window.__wantBank; }
+  window.__wantBank = null;
+  syncRefs();                                     /* 关键：让 DATA/CH_NAMES 跟随当前 activeBank */
+  if(typeof paintBanks === 'function') paintBanks();
+  return true;
+}
+if(!ensureLab()) document.addEventListener('DOMContentLoaded', ensureLab);
+
+function saveBanksRaw(){
+  try{
+    localStorage.setItem(BANKS_KEY, JSON.stringify({
+      version: 2,
+      bankV: BANK_V,
+      active: activeBank,
+      banks: BANKS,
+      dirty: bankMeta.dirty, sha: bankMeta.sha, remote: bankMeta.remote
+    }));
+  }catch(e){}
+}
+function saveBank(forceDirty){
+  if(forceDirty === true) bankMeta.dirty = true;
+  if(forceDirty === false) bankMeta.dirty = false;
+  saveBanksRaw();
+  if(typeof paintSync === 'function') paintSync();
+  if(typeof paintBanks === 'function') paintBanks();
+}
+
+/* ================= 状态 ================= */
+let state = load();
+let cur = 0;            // 当前题在 DATA 中的索引
+let view = 'practice';  // practice | list
+let filter = 'all';
+let kw = '';
+
+function load(){
+  try{
+    const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if(s && s.rec) return s;
+  }catch(e){}
+  return { rec:{}, draft:{} };
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){}
+}
+function pk(id){ return (activeBank || 'main') + '|' + id; }   // 记录键：题库|题目
+function recGet(id){ return state.rec[pk(id)] || { level:0, status:'none', last:0, due:0, n:0 }; }
+function recOf(id){
+  const k = pk(id);
+  if(!state.rec[k]) state.rec[k] = { level:0, status:'none', last:0, due:0, n:0 };
+  return state.rec[k];
+}
+function dueOf(r){ return r.status === 'ok' && r.due && r.due <= Date.now(); }
+
+/* ================= Markdown 渲染 ================= */
+function esc(s){
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function codeInline(h){
+  h = h.replace(/\*\*\*/g, '<mark class="mk-fill" title="需要填写/修改">✎ 待填</mark>');
+  h = h.replace(/\{\{([\s\S]+?)\}\}/g, '<mark class="mk-key">$1</mark>');
+  return h;
+}
+function inline(s){
+  s = esc(s);
+  s = s.replace(/\*\*\*/g, '<mark class="mk-fill" title="需要填写/修改">✎ 待填</mark>');
+  s = s.replace(/\{\{([\s\S]+?)\}\}/g, '<mark class="mk-key">$1</mark>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  return s;
+}
+/* 把独占一行的 *** 转成 ```keyfill 围栏，渲染为红色「需填写」代码块 */
+function keyPre(src){
+  const lines = String(src).replace(/\r/g, '').split('\n');
+  const out = [];
+  let inKey = false;
+  for(let i = 0; i < lines.length; i++){
+    const L = lines[i];
+    if(L.trim() === '***'){
+      out.push(inKey ? '```' : '```keyfill');
+      inKey = !inKey;
+      continue;
+    }
+    out.push(L);
+  }
+  if(inKey) out.push('```');
+  return out.join('\n');
+}
+function splitRow(line){
+  let t = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return t.split('|').map(x => x.trim());
+}
+function renderMD(src){
+  if(!src) return '';
+  const lines = keyPre(src).split('\n');
+  let out = '', i = 0;
+  while(i < lines.length){
+    const line = lines[i];
+
+    // 代码块 ```lang
+    if(/^\s*```/.test(line)){
+      const lang = line.replace(/^\s*```/, '').trim();
+      const buf = [];
+      let j = i + 1;
+      while(j < lines.length && !/^\s*```/.test(lines[j])){ buf.push(lines[j]); j++; }
+      const isKey = /^keyfill$/i.test(lang);
+      out += '<pre class="code' + (isKey ? ' keyfill' : '') + '"' + (lang && !isKey ? ' data-lang="' + esc(lang) + '"' : '') + '><code>'
+           + codeInline(esc(buf.join('\n'))) + '</code></pre>';
+      i = j + 1; continue;
+    }
+
+    // 表格
+    if(/^\s*\|/.test(line) && i+1 < lines.length && /^\s*\|[\s:|-]+\|?\s*$/.test(lines[i+1])){
+      const rows = [];
+      let j = i;
+      while(j < lines.length && /^\s*\|/.test(lines[j])){ rows.push(lines[j]); j++; }
+      const head = splitRow(rows[0]);
+      let tbl = '<table><thead><tr>' + head.map(c=>'<th>'+inline(c)+'</th>').join('') + '</tr></thead><tbody>';
+      for(let k = 2; k < rows.length; k++){
+        const cs = splitRow(rows[k]);
+        tbl += '<tr>' + cs.map(c=>'<td>'+inline(c)+'</td>').join('') + '</tr>';
+      }
+      tbl += '</tbody></table>';
+      out += tbl; i = j; continue;
+    }
+
+    // 引用 / 提示
+    if(/^\s*>\s?/.test(line)){
+      const buf = [];
+      let j = i;
+      while(j < lines.length && /^\s*>\s?/.test(lines[j])){ buf.push(lines[j].replace(/^\s*>\s?/,'')); j++; }
+      out += '<blockquote>' + buf.map(inline).join('<br>') + '</blockquote>';
+      i = j; continue;
+    }
+
+    // 标题
+    let m = line.match(/^(#{1,6})\s+(.*)$/);
+    if(m){
+      const lv = Math.min(m[1].length + 2, 6);
+      out += '<h'+lv+'>'+inline(m[2])+'</h'+lv+'>'; i++; continue;
+    }
+
+    // 无序列表
+    if(/^\s*[-*]\s+/.test(line)){
+      const buf = [];
+      let j = i;
+      while(j < lines.length && /^\s*[-*]\s+/.test(lines[j])){ buf.push(lines[j].replace(/^\s*[-*]\s+/,'')); j++; }
+      out += '<ul>' + buf.map(x=>'<li>'+inline(x)+'</li>').join('') + '</ul>';
+      i = j; continue;
+    }
+
+    // 有序列表
+    if(/^\s*\d+[.、]\s+/.test(line)){
+      const buf = [];
+      let j = i;
+      while(j < lines.length && /^\s*\d+[.、]\s+/.test(lines[j])){ buf.push(lines[j].replace(/^\s*\d+[.、]\s+/,'')); j++; }
+      out += '<ol>' + buf.map(x=>'<li>'+inline(x)+'</li>').join('') + '</ol>';
+      i = j; continue;
+    }
+
+    // 缩进代码块（tab 或 4 空格开头，保留缩进原样显示）
+    if(/^(\t| {4})\S/.test(line)){
+      const buf = [];
+      let j = i;
+      while(j < lines.length && (/^(\t| {4})/.test(lines[j]) || !lines[j].trim())){ buf.push(lines[j]); j++; }
+      while(buf.length && !buf[buf.length-1].trim()) buf.pop();
+      out += '<pre class="code"><code>' + codeInline(esc(buf.join('\n'))) + '</code></pre>';
+      i = j; continue;
+    }
+
+    // 空行
+    if(!line.trim()){ i++; continue; }
+
+    // 普通段落
+    const buf = [];
+    let j = i;
+    while(j < lines.length && lines[j].trim() && !/^\s*[|>#]/.test(lines[j]) && !/^\s*```/.test(lines[j]) && !/^\s*[-*]\s+/.test(lines[j]) && !/^\s*\d+[.、]\s+/.test(lines[j]) && !/^(\t| {4})\S/.test(lines[j])){
+      buf.push(lines[j]); j++;
+    }
+    if(j === i){              // 兜底：任何未被识别的行都渲染成段落，绝不原地打转
+      out += '<p>' + inline(line) + '</p>';
+      i++; continue;
+    }
+    out += '<p>' + buf.map(inline).join('<br>') + '</p>';
+    i = j;
+  }
+  return out;
+}
+
+/* ================= 工具 ================= */
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._tm);
+  t._tm = setTimeout(()=>t.classList.remove('show'), 1600);
+}
+function noOf(item){
+  const m = (item.question||'').match(/^\s*(\d+(?:\.\d+)*)/);
+  return m ? m[1] : String(item.id);
+}
+// 同一题号有多个子问时，显示为 1.3·1 / 1.3·2
+function labelOf(idx){
+  const n = noOf(DATA[idx]);
+  let total = 0, order = 0;
+  DATA.forEach((it, i)=>{
+    if(noOf(it) === n){ total++; if(i <= idx) order++; }
+  });
+  return total > 1 ? n + '·' + order : n;
+}
+function titleOf(item){
+  const first = (item.question||'').split('\n')[0] || '';
+  
