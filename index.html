@@ -1226,4 +1226,1080 @@ function labelOf(idx){
 }
 function titleOf(item){
   const first = (item.question||'').split('\n')[0] || '';
+  return first.replace(/^\s*\d+(?:\.\d+)*\s*/, '').replace(/【[\s\S]*?】/g,'').trim();
+}
+function bodyOf(item){
+  const lines = (item.question||'').split('\n');
+  return lines.slice(1).join('\n').trim();
+}
+
+/* ================= 统计 ================= */
+function stats(){
+  let ok = 0, bad = 0, due = 0;
+  DATA.forEach(it=>{
+    const r = recGet(it.id);
+    if(r.status === 'ok'){ ok++; if(dueOf(r)) due++; }
+    else if(r.status === 'bad') bad++;
+  });
+  return { total: DATA.length, ok, bad, due, todo: DATA.length - ok };
+}
+function refreshStats(){
+  const s = stats();
+  document.getElementById('nTotal').textContent = s.total;
+  document.getElementById('nTodo').textContent = s.todo;
+  document.getElementById('nOk').textContent = s.ok;
+  document.getElementById('nBad').textContent = s.bad;
+  document.getElementById('nDue').textContent = s.due;
+  const pbOk = document.getElementById('pbOk'), pbBad = document.getElementById('pbBad');
+  const tot = s.total || 1;
+  pbOk.style.width = (s.ok / tot * 100) + '%';
+  pbBad.style.width = (s.bad / tot * 100) + '%';
+}
+
+/* ================= 导航栏 ================= */
+function buildNav(){
+  const wrap = document.getElementById('navbar');
+  const cnt = {}, seen = {};
+  DATA.forEach(it=>{ const n = noOf(it); cnt[n] = (cnt[n] || 0) + 1; });
+  let html = '';
+  let lastCh = null;
+  DATA.forEach((it, idx)=>{
+    if(it.chapter !== lastCh){
+      if(lastCh !== null) html += '</div>';
+      html += '<div class="navgrp"><span class="navgrp-t">CH' + it.chapter + '</span>';
+      lastCh = it.chapter;
+    }
+    const n = noOf(it);
+    seen[n] = (seen[n] || 0) + 1;
+    const label = cnt[n] > 1 ? n + '·' + seen[n] : n;
+    html += '<button class="nb" data-idx="'+idx+'" title="'+esc(n + ' ' + titleOf(it))+'">'+label+'</button>';
+  });
+  html += '</div>';
+  wrap.innerHTML = html;
+  wrap.onclick = e=>{
+    const b = e.target.closest('.nb');
+    if(!b) return;
+    goPractice(Number(b.dataset.idx));
+  };
+}
+function paintNav(){
+  document.querySelectorAll('.nb').forEach(b=>{
+    const idx = Number(b.dataset.idx), it = DATA[idx];
+    const r = recGet(it.id);
+    b.className = 'nb';
+    if(r.status === 'ok') b.classList.add(dueOf(r) ? 'due' : 'ok');
+    else if(r.status === 'bad') b.classList.add('bad');
+    if(view === 'practice' && idx === cur) b.classList.add('cur');
+  });
+}
+
+/* ================= 练习视图 ================= */
+function renderCard(){
+  const it = DATA[cur];
+  document.getElementById('cBadge').textContent = labelOf(cur);
+  document.getElementById('cCh').textContent = CH_NAMES[it.chapter] || ('第' + it.chapter + '章');
+
+  const r = recOf(it.id);
+  updateStatusChips();
+
+  // 题面：第一行作标题
+  const first = (it.question||'').split('\n')[0] || '';
+  const rest = bodyOf(it);
+  document.getElementById('qBody').innerHTML =
+      '<h3 class="qtitle">' + inline(first) + '</h3>' + (rest ? renderMD(rest) : '');
+
+  // 答案区只放【考试代码】；解题思路统一走终端栏的「💡 提示」
+  document.getElementById('aBody').innerHTML = renderMD(it.answer || '（无参考答案）');
+
+  // GitHub 同步
+  document.getElementById('btnGhPush').onclick = ghPush;
+  document.getElementById('btnGhPull').onclick = ghPull;
+  document.getElementById('btnGhHist').onclick = ghHistory;
+  document.getElementById('btnGhCfg').onclick = openCfg;
+  document.getElementById('btnCfgTest').onclick = ghTestCfg;
+  document.getElementById('btnCfgClose').onclick = ()=>closeMask('cfgMask');
+  document.getElementById('btnHistClose').onclick = ()=>closeMask('histMask');
+  document.getElementById('cfgMask').onclick = e=>{ if(e.target.id === 'cfgMask') closeMask('cfgMask'); };
+  document.getElementById('histMask').onclick = e=>{ if(e.target.id === 'histMask') closeMask('histMask'); };
+  document.getElementById('btnPvApply').onclick = ghRollback;
+  document.getElementById('btnPvExit').onclick = exitPreview;
+  document.getElementById('btnCfgSave').onclick = ()=>{
+    gh.owner = document.getElementById('ghOwner').value.trim() || gh.owner;
+    gh.repo = document.getElementById('ghRepo').value.trim() || gh.repo;
+    gh.branch = document.getElementById('ghBranch').value.trim();
+    gh.path = document.getElementById('ghPath').value.trim() || 'data.json';
+    if(document.getElementById('ghProxy')) gh.proxy = document.getElementById('ghProxy').value.trim();
+    gh.token = document.getElementById('ghToken').value.trim();
+    saveGH();
+    closeMask('cfgMask');
+    paintSync();
+    toast('已保存 GitHub 设置');
+  };
+
+  // 重置答案区与草稿
+  document.getElementById('ansBox').classList.remove('show');
+  document.getElementById('ansBox').classList.add('hide');
+  const inp = document.getElementById('inp');
+  inp.value = state.draft[pk(it.id)] || '';
+  inp.className = '';
+  document.getElementById('fb').className = 'fb';
+  document.getElementById('fb').innerHTML = '';
+  hideDiff();
+
+  paintNav();
+  document.querySelector('.nb.cur')?.scrollIntoView({block:'nearest', inline:'center'});
+
+  // 实验题库：终端视图
+  if(typeof LAB !== 'undefined') LAB.render(it);
+
+  // 自动滚到顶部
+  window.scrollTo({top: 0, behavior: 'auto'});
+}
+
+function updateStatusChips(){
+  const it = DATA[cur], r = recOf(it.id);
+  const st = document.getElementById('cStatus');
+  st.className = 'chip';
+  if(r.status === 'ok'){ st.classList.add('ok'); st.textContent = '已掌握 · Lv' + r.level; }
+  else if(r.status === 'bad'){ st.classList.add('bad'); st.textContent = '需复习'; }
+  else { st.textContent = '未练习'; }
+
+  const srs = document.getElementById('cSrs');
+  if(r.status === 'ok' && r.due){
+    const d = Math.round((r.due - Date.now()) / DAY * 10) / 10;
+    srs.textContent = d <= 0 ? '⏰ 已到复习时间' : '下次复习：' + d + ' 天后（Lv' + r.level + '）';
+  } else if(r.status === 'bad'){
+    srs.textContent = '↻ 建议尽快重做';
+  } else {
+    srs.textContent = '记忆曲线：掌握后 1/2/4/7/15/30 天提醒';
+  }
+}
+
+function toggleAns(force){  const box = document.getElementById('ansBox');
+  const show = force !== undefined ? force : box.classList.contains('hide');
+  box.classList.toggle('hide', !show);
+  box.classList.toggle('show', show);
+}
+
+/* ---- 逐字比对：忽略标点 / 中英文符号 / 空格 / 大小写 ---- */
+const IGN_CH = /[\s\p{P}\p{S}]/u;
+
+function normChar(c){
+  if(IGN_CH.test(c)) return null;   // 忽略的字符（不参与比对）
+  return c.toLowerCase();
+}
+function tokenize(s){
+  const arr = [];
+  for(const ch of String(s)) arr.push({ ch: ch, n: normChar(ch) });
+  return arr;
+}
+// 去掉 Markdown 标记，让参考答案以纯文本呈现
+function stripMD(s){
+  return String(s)
+    .replace(/\*\*/g, '')
+    .replace(/`/g, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/^\s*\|?\s*-{3,}.*$/gm, '')
+    .replace(/^\s*\|/gm, '')
+    .replace(/\|\s*$/gm, '')
+    .replace(/\s*\|\s*/g, '  ');
+}
+// 对归一化后的字符序列做 LCS，得到匹配字符下标
+function diffChars(user, answer){
+  const u = tokenize(user), a = tokenize(answer);
+  const ui = [], ai = [];
+  u.forEach((t, i)=>{ if(t.n !== null) ui.push(i); });
+  a.forEach((t, i)=>{ if(t.n !== null) ai.push(i); });
+  const m = ui.length, n = ai.length, W = n + 1;
+  const dp = new Uint16Array((m + 1) * W);
+  for(let i = 1; i <= m; i++){
+    const ci = u[ui[i - 1]].n;
+    for(let j = 1; j <= n; j++){
+      dp[i * W + j] = (ci === a[ai[j - 1]].n)
+        ? dp[(i - 1) * W + j - 1] + 1
+        : Math.max(dp[(i - 1) * W + j], dp[i * W + j - 1]);
+    }
+  }
+  const mu = new Set(), ma = new Set();
+  let i = m, j = n;
+  while(i > 0 && j > 0){
+    if(u[ui[i - 1]].n === a[ai[j - 1]].n && dp[i * W + j] === dp[(i - 1) * W + j - 1] + 1){
+      mu.add(ui[i - 1]); ma.add(ai[j - 1]); i--; j--;
+    } else if(dp[(i - 1) * W + j] >= dp[i * W + j - 1]){
+      i--;
+    } else {
+      j--;
+    }
+  }
+  return { u: u, a: a, mu: mu, ma: ma, hit: mu.size, total: n };
+}
+function paintDiff(elId, tokens, matched, badCls){
+  document.getElementById(elId).innerHTML = tokens.map((t, i)=>{
+    if(t.n === null) return '<span class="ch-ign">' + esc(t.ch) + '</span>';
+    if(matched.has(i)) return '<span class="ch-ok">' + esc(t.ch) + '</span>';
+    return '<span class="' + badCls + '">' + esc(t.ch) + '</span>';
+  }).join('');
+}
+function hideDiff(){
+  document.getElementById('diffWrap').style.display = 'none';
+}
+
+/* 统一通过阈值：真题与实验题库共用（实验题库按步骤一致度折算为百分比） */
+const PASS_RATE = 0.55;
+
+function check(){
+  const it = DATA[cur];
+  const _b = curBank();
+  if(isLabBank() && it && it.term){ LAB.check(it); return; }
+  const user = document.getElementById('inp').value.trim();
+  const fb = document.getElementById('fb');
+  const inp = document.getElementById('inp');
+  if(!user){
+    toast('先写点内容再提交吧');
+    inp.focus(); return;
+  }
+
+  const d = diffChars(user, stripMD(it.answer || ''));
+  const rate = d.total ? d.hit / d.total : 0;
+  const pct = Math.round(rate * 100);
+  const pass = rate >= PASS_RATE;
+
+  fb.className = 'fb show ' + (pass ? 'pass' : 'fail');
+  fb.innerHTML = pass
+    ? '<b>✓ 逐字匹配 ' + pct + '%（' + d.hit + '/' + d.total + ' 字）</b> — 主要表述已答到，对照下方红黄标记补细节。'
+    : '<b>✗ 逐字匹配 ' + pct + '%（' + d.hit + '/' + d.total + ' 字）</b> — 红色是多写/写错，右侧黄色是漏掉的内容。';
+  inp.className = pass ? 'pass' : 'fail';
+
+  // 逐字高亮
+  paintDiff('diffUser', d.u, d.mu, 'ch-bad');
+  paintDiff('diffAns', d.a, d.ma, 'ch-miss');
+  document.getElementById('diffWrap').style.display = '';
+  document.getElementById('diffWrap').style.opacity = 1;
+
+  if(pass) mark('ok', true);
+  else mark('bad', true);
+}
+
+/* ---- 掌握 / 需复习（记忆曲线） ---- */
+function mark(kind, silent){
+  const it = DATA[cur];
+  const r = recOf(it.id);
+  const now = Date.now();
+
+  if(kind === 'ok'){
+    // 60 秒内重复提交不重复升级，避免连点刷等级
+    if(!(r.last && now - r.last < 60000 && r.status === 'ok')){
+      r.level = Math.min((r.level || 0) + 1, INTERVALS.length);
+      r.last = now;
+      r.due = now + INTERVALS[r.level - 1] * DAY;
+    }
+    r.status = 'ok';
+  } else {
+    r.level = 0;
+    r.status = 'bad';
+    r.last = now;
+    r.due = now;
+  }
+  r.n = (r.n || 0) + 1;
+
+  save();
+  refreshStats();
+  paintNav();
+  updateStatusChips();
+  if(!silent){
+    if(kind === 'ok') toast('已掌握 · ' + INTERVALS[Math.max(r.level - 1, 0)] + ' 天后提醒复习');
+    else toast('已标记需复习');
+  }
+}
+
+/* ---- 翻页 ---- */
+function goPractice(idx){
+  cur = Math.max(0, Math.min(DATA.length - 1, idx));
+  view = 'practice';
+  document.getElementById('viewPractice').style.display = '';
+  document.getElementById('viewList').style.display = 'none';
+  renderCard();
+}
+function next(){ if(cur < DATA.length - 1) goPractice(cur + 1); else toast('已经是最后一题啦'); }
+function prev(){ if(cur > 0) goPractice(cur - 1); else toast('已经是第一题'); }
+
+/* ================= 列表视图 ================= */
+const FILTER_TITLE = {all:'全部题目', todo:'剩余未掌握', ok:'已掌握题库', bad:'需复习题库', due:'今日待复习'};
+function matchFilter(it){
+  const r = recGet(it.id);
+  if(filter === 'all') return true;
+  if(filter === 'todo') return r.status !== 'ok';
+  if(filter === 'ok') return r.status === 'ok';
+  if(filter === 'bad') return r.status === 'bad';
+  if(filter === 'due') return dueOf(r);
+  return true;
+}
+function matchKw(it){
+  if(!kw) return true;
+  const s = (it.question + ' ' + it.answer).toLowerCase();
+  return s.includes(kw.toLowerCase());
+}
+function renderList(){
+  view = 'list';
+  document.getElementById('viewPractice').style.display = 'none';
+  document.getElementById('viewList').style.display = '';
+  document.getElementById('listTitle').textContent = FILTER_TITLE[filter] || '题库';
+
+  const items = DATA.map((it, idx)=>({it, idx})).filter(o=>matchFilter(o.it) && matchKw(o.it));
+  document.getElementById('listCnt').textContent = items.length + ' / ' + DATA.length + ' 题';
+
+  const grid = document.getElementById('listGrid');
+  if(!items.length){
+    grid.innerHTML = '<div class="empty">🎉 这里没有题目，换个筛选条件试试</div>';
+    return;
+  }
+  grid.innerHTML = items.map(o=>{
+    const it = o.it, r = recGet(it.id);
+    let cls = '', txt = '未练';
+    if(r.status === 'ok'){
+      if(dueOf(r)){ cls = 'due'; txt = '待复习'; }
+      else { cls = 'ok'; txt = 'Lv' + r.level; }
+    } else if(r.status === 'bad'){ cls = 'bad'; txt = '需复习'; }
+    const meta = [CH_NAMES[it.chapter]],
+      extra = [];
+    if(r.status === 'ok' && r.due){
+      const d = Math.round((r.due - Date.now()) / DAY * 10) / 10;
+      extra.push(d <= 0 ? '已到期' : d + ' 天后复习');
+    }
+    return '<div class="it" data-idx="'+o.idx+'">'
+      + '<span class="ib '+cls+'">'+labelOf(o.idx)+'</span>'
+      + '<div class="ic"><div class="iq">'+esc(titleOf(it))+'</div>'
+      + '<div class="im">'+esc(meta.join(' · ')) + (extra.length ? ' · ' + esc(extra.join(' · ')) : '') + '</div></div>'
+      + '<span class="chip '+cls+'">'+txt+'</span>'
+      + '</div>';
+  }).join('');
+
+  grid.onclick = e=>{
+    const d = e.target.closest('.it');
+    if(d) goPractice(Number(d.dataset.idx));
+  };
+
+  paintNav();
+  window.scrollTo({top: 0, behavior: 'smooth'});
+}
+
+/* ================= Markdown 导出 ================= */
+function buildMD(){
+  let out = '';
+  let lastCh = null;
+  DATA.forEach(it=>{
+    if(it.chapter !== lastCh){
+      out += '\n# ' + CH_NAMES[it.chapter] + '\n';
+      lastCh = it.chapter;
+    }
+    const first = (it.question||'').split('\n')[0];
+    out += '\n## ' + first + '\n\n';
+    const rest = bodyOf(it);
+    if(rest) out += rest + '\n\n';
+    out += '**答案**\n\n' + (it.answer||'') + '\n';
+  });
+  return out.trim();
+}
+
+/* ================= GitHub 同步 ================= */
+const GH_API = 'https://api.github.com';
+let previewSnap = null;     // 回滚预览中的快照
+
+function b64(s){
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for(let i = 0; i < bytes.length; i += 0x8000){
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+function unb64(s){
+  const bin = atob(String(s || '').replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+function ghUrl(p){ return GH_API + '/repos/' + gh.owner + '/' + gh.repo + p; }
+
+async function ghFetch(url, opts){
+  if(gh.proxy && url.indexOf(gh.proxy) !== 0) url = gh.proxy.replace(/\/$/, '') + '/' + url;
+  const headers = { 'Accept': 'application/vnd.github+json' };
+  if(gh.token) headers['Authorization'] = 'Bearer ' + gh.token;
+  let r;
+  /* v9.13：加超时 + 分类诊断，替换原先笼统的「请用 https 打开」提示
+     （该提示在 https 页面同样出现，容易误导成协议问题） */
+  const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  const tm = ctl ? setTimeout(function(){ ctl.abort(); }, 90000) : null;
+  try{
+    r = await fetch(url, Object.assign({ headers: headers, signal: ctl ? ctl.signal : undefined }, opts || {}));
+  }catch(e){
+    if(tm) clearTimeout(tm);
+    let msg;
+    if(location.protocol === 'file:'){
+      msg = '本地文件（file://）不支持请求 GitHub API，请打开 https://arain-xdy.github.io/HCIE-AI/ 再上传';
+    } else if(navigator.onLine === false){
+      msg = '设备处于离线状态，请连网后重试';
+    } else if(e && e.name === 'AbortError'){
+      msg = '请求 90 秒无响应（上传体积较大或网络较慢）。可重试一次；仍失败再用「导出 JSON」手工提交';
+    } else {
+      msg = '本机网络无法访问 api.github.com（浏览器同步不可用；git 443 代理是通的）。'
+          + '请点「导出 JSON」保存后由本机 git 推送，或换到可访问 GitHub 的网络重试';
+    }
+    throw new Error(msg);
+  }
+  if(tm) clearTimeout(tm);
+  let body = null;
+  try{ body = await r.json(); }catch(e){}
+  if(!r.ok){
+    let msg = (body && body.message) || ('HTTP ' + r.status);
+    if(r.status === 401) msg = 'token 无效或已过期（401）';
+    else if(r.status === 403) msg = '权限不足或被限流（403）—— 检查 token 是否有 Contents: Read and write';
+    else if(r.status === 404) msg = '仓库 / 文件 / 分支不存在，或 token 无此仓库权限（404）';
+    else if(r.status === 409) msg = '冲突：远程已被改动，请先点「拉取」（409）';
+    else if(r.status === 422) msg = '参数不合法（422）：' + msg;
+    throw new Error(msg);
+  }
+  return body;
+}
+function ghGetFile(ref, path){
+  path = path || gh.path;
+  const q = (ref || gh.branch) ? ('?ref=' + encodeURIComponent(ref || gh.branch)) : '';
+  return ghFetch(ghUrl('/contents/' + encodeURIComponent(path).replace(/%2F/g, '/') + q));
+}
+function ghPutFile(text, message, sha, path){
+  path = path || gh.path;
+  const body = { message: message, content: b64(text) };
+  if(sha) body.sha = sha;
+  if(gh.branch) body.branch = gh.branch;
+  return ghFetch(ghUrl('/contents/' + encodeURIComponent(path).replace(/%2F/g, '/')), {
+    method: 'PUT', body: JSON.stringify(body)
+  });
+}
+/* v9.17：每个题库一个独立远端文件，互不干扰；终端全屏/按题缓存/命令历史 */
+function bankFileFor(b){
+  const b0 = b || curBank();
+  if(!b0) return gh.path;
+  const kind = b0.kind || (b0.id === 'lab' ? 'lab' : 'main');
+  return 'data_' + kind + '.json';
+}
+function bankPayloadOne(b){
+  return JSON.stringify({
+    version: 2,
+    updated: new Date().toISOString(),
+    active: b.id,
+    banks: [{ id: b.id, name: b.name, kind: b.kind, version: b.version,
+              chapters: b.chapters, items: cleanItems(b.items) }]
+  }, null, 1);
+}
+/* 只更新文件里携带的那一个题库，其余题库原样保留 */
+function applyRemoteOne(o, sha, path){
+  const keepId = DATA[cur] ? DATA[cur].id : null;
+  const arr = (Array.isArray(o.banks) && o.banks.length) ? o.banks : (Array.isArray(o.items) ? [o] : []);
+  const src = arr[0];
+  if(!src || !Array.isArray(src.items)) throw new Error('文件内容为空或格式不对');
+  const id = src.id || 'main';
+  const next = { id: id, name: src.name || id, kind: src.kind, version: src.version,
+                 chapters: src.chapters || {}, items: src.items };
+  const t = bankById(id);
+  if(t){ Object.keys(next).forEach(function(k){ if(next[k] !== undefined) t[k] = next[k]; }); }
+  else BANKS.push(next);
+  if(typeof ensureLab === 'function') ensureLab();
+  activeBank = id;
+  syncRefs();
+  const i = keepId ? DATA.findIndex(function(it){ return it.id === keepId; }) : -1;
+  cur = i >= 0 ? i : Math.min(cur, Math.max(0, DATA.length - 1));
+  if(ED.idx >= DATA.length) ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  bankMeta.sha = sha || '';
+  bankMeta.remote = path || '';
+  bankMeta.dirty = false;
+  saveBank(false);
+  paintSync();
+}
+/* v9.13：上传/导出前剔除运行时内部字段（_ans0 等），保证 payload 干净、体积最小 */
+function cleanItems(items){
+  return (items || []).map(function(it){
+    if(!it || typeof it !== 'object' || !('_ans0' in it)) return it;
+    var c = {};
+    for(var k in it){ if(k !== '_ans0') c[k] = it[k]; }
+    return c;
+  });
+}
+function bankPayload(){
+  return JSON.stringify({
+    version: 2,
+    updated: new Date().toISOString(),
+    active: activeBank,
+    banks: BANKS.map(function(b){
+      return { id: b.id, name: b.name, kind: b.kind, version: b.version,
+               chapters: b.chapters, items: cleanItems(b.items) };
+    })
+  }, null, 1);
+}
+
+/* 判断快照里是否有可用题库数据（兼容 v1 / v2） */
+function hasBankData(o){
+  if(!o) return false;
+  if(Array.isArray(o.banks) && o.banks.length) return true;
+  if(Array.isArray(o.items) && o.items.length) return true;
+  return false;
+}
+
+let ghErrMsg = '', ghErrAt = 0;
+function paintSync(){
+  const dot = document.getElementById('syncDot'), txt = document.getElementById('syncTxt');
+  if(!dot || !txt) return;
+  let cls = '', s = '';
+  if(ghErrMsg && Date.now() - ghErrAt < 8000){
+    cls = 'err'; s = '✗ ' + ghErrMsg;
+  } else if(previewSnap){
+    cls = 'warn'; s = '预览历史版本 ' + previewSnap.sha.slice(0, 7) + '（未保存）';
+  } else if(!gh.token){
+    cls = ''; s = '仅本地（未连接 GitHub）';
+  } else if(bankMeta.dirty){
+    cls = 'warn'; s = '本地有未上传改动 · 点「上传」同步';
+  } else if(bankMeta.sha){
+    cls = 'on'; s = (gh.branch || 'main') + ' @ ' + bankMeta.sha.slice(0, 7) + ' · ' + bankFileFor(curBank()) + ' 已同步';
+  } else {
+    cls = ''; s = '已配置 ' + gh.owner + '/' + gh.repo + '（尚未同步）';
+  }
+  dot.className = 'dot ' + cls;
+  txt.textContent = s;
+  txt.title = s;
+}
+
+/* 用远端数据替换当前题库，尽量停留在同一题 */
+function applyRemote(o, sha){
+  if(!o) return;
+  const keepId = DATA[cur] ? DATA[cur].id : null;
+  const prevActive = activeBank;
+  if(Array.isArray(o.banks) && o.banks.length){
+    /* v2：整套多题库 */
+    BANKS = o.banks.map(function(b){
+      return {
+        id: b.id || uid('bk'),
+        name: b.name || '未命名题库',
+        kind: b.kind || undefined,
+        version: b.version,
+        chapters: b.chapters || {},
+        items: Array.isArray(b.items) ? b.items : []
+      };
+    });   /* 保留远端实验题库（若上传时携带），ensureLab 仅在本地/内置版本更高时覆盖 */
+    activeBank = null;   // 稍后在 ensureLab 之后决定，避免把当前实验题库冲掉
+  } else if(Array.isArray(o.items) && o.items.length){
+    /* v1：单题库，落进当前题库 */
+    const cb = curBank();
+    if(!cb) return;
+    cb.items = o.items;
+    if(o.chapters) cb.chapters = o.chapters;
+  } else {
+    return;
+  }
+  if(typeof ensureLab === 'function') ensureLab();   // 远端题库不携带内置实验库，重新挂回
+  if(!activeBank || !bankById(activeBank)){
+    activeBank = bankById(prevActive) ? prevActive : (bankById(o.active) ? o.active : BANKS[0].id);
+  }
+  syncRefs();
+  if(sha !== undefined) bankMeta.sha = sha || bankMeta.sha;
+  bankMeta.dirty = false;
+  const i = DATA.findIndex(function(it){ return it.id === keepId; });
+  cur = i >= 0 ? i : 0;
+  if(ED.idx >= DATA.length) ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank(false);
+}
+
+/* 启动时静默同步：访客打开即拿 GitHub 上的最新题库 */
+async function initSync(){
+  paintSync();
+  let got = false;
+  try{
+    const r = await fetch(encodeURI(gh.path) + '?v=' + Date.now(), { cache: 'no-store' });
+    if(r.ok){
+      const o = await r.json();
+      if(hasBankData(o)){
+        if(bankMeta.dirty){ paintSync(); return; }   // 本地有未上传改动，不覆盖
+        applyRemote(o, bankMeta.sha);
+        bankMeta.remote = 'pages';
+        saveBank();
+        got = true;
+      }
+    }
+  }catch(e){}
+
+  if(gh.token && !bankMeta.dirty){
+    try{
+      const f = await ghGetFile();
+      bankMeta.sha = f.sha;
+      if(!got){
+        const o = JSON.parse(unb64(f.content));
+        if(hasBankData(o)) applyRemote(o, f.sha);
+      }
+      saveBank();
+    }catch(e){}
+  }
+  paintSync();
+}
+
+function ghErr(prefix, e){
+  ghErrMsg = prefix + '：' + (e && e.message ? e.message : e);
+  ghErrAt = Date.now();
+  toast('✗ ' + ghErrMsg);
+  paintSync();
+}
+
+/* 拉取（带两段式确认，避免冲掉未上传改动） */
+let pullArmed = null;
+async function ghPull(){
+  const b = curBank();
+  const path = b ? bankFileFor(b) : gh.path;
+  const btn = document.getElementById('btnGhPull');
+  if(bankMeta.dirty && !pullArmed){
+    btn.textContent = '⚠ 再点覆盖本地';
+    pullArmed = setTimeout(function(){ btn.textContent = '拉取'; pullArmed = null; }, 3000);
+    return;
+  }
+  clearTimeout(pullArmed); pullArmed = null; btn.textContent = '拉取';
+  btn.disabled = true;
+  try{
+    let f;
+    try{
+      f = await ghGetFile(null, path);
+    }catch(e){
+      if(!/404/.test(e.message || '')) throw e;
+      f = await ghGetFile(null, gh.path);   /* 兼容旧版合集文件 */
+      toast('未找到 ' + path + '，已从合集 ' + gh.path + ' 拉取');
+    }
+    const o = JSON.parse(unb64(f.content));
+    applyRemoteOne(o, f.sha, path);
+    toast('已拉取【' + curBank().name + '】· ' + DATA.length + ' 题');
+  }catch(e){
+    ghErr('拉取失败', e);
+  }finally{
+    btn.disabled = false; paintSync();
+  }
+}
+
+/* 上传 */
+async function ghPush(){
+  if(previewSnap){ toast('预览模式下不能上传，请先退出预览'); return; }
+  if(!gh.token){ openCfg(); toast('先配置 GitHub token 才能上传'); return; }
+  const b = curBank();
+  if(!b){ toast('没有可上传的题库'); return; }
+  const path = bankFileFor(b);
+  const btn = document.getElementById('btnGhPush');
+  btn.disabled = true; btn.textContent = '上传中…';
+  try{
+    let sha = null;
+    try{
+      const f = await ghGetFile(null, path);
+      sha = f.sha;
+    }catch(e){
+      if(!/404/.test(e.message || '')) throw e;
+      sha = null;   /* 文件还不存在 → 新建 */
+    }
+    const res = await ghPutFile(
+      bankPayloadOne(b),
+      '题库更新：' + b.name + ' · ' + ((b.items || []).length) + ' 题 · ' + new Date().toLocaleString('zh-CN'),
+      sha, path
+    );
+    bankMeta.sha = (res.content && res.content.sha) || '';
+    bankMeta.remote = path;
+    saveBank(false);
+    const c = (res.commit && res.commit.sha) || '';
+    toast('✓ 已上传【' + b.name + '】→ ' + path + ' · ' + c.slice(0, 7));
+  }catch(e){
+    ghErr('上传失败', e);
+  }finally{
+    btn.disabled = false; btn.textContent = '上传'; paintSync();
+  }
+}
+
+/* 历史版本 */
+async function ghHistory(){
+  const mask = document.getElementById('histMask');
+  const body = document.getElementById('histBody');
+  mask.classList.add('show');
+  body.innerHTML = '<div class="srs" style="padding:8px 2px">加载中…</div>';
+  try{
+    const list = await ghFetch(ghUrl('/commits?path=' + encodeURIComponent(gh.path) + '&per_page=15'));
+    if(!Array.isArray(list) || !list.length){
+      body.innerHTML = '<div class="srs" style="padding:8px 2px">还没有任何提交记录</div>';
+      return;
+    }
+    body.innerHTML = list.map(function(c){
+      const d = new Date(c.commit.author.date);
+      const dt = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') +
+        ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const msg = (c.commit.message || '').split('\n')[0];
+      return '<div class="hist-item" data-sha="' + c.sha + '">'
+        + '<span class="hsha">' + c.sha.slice(0, 7) + '</span>'
+        + '<span class="hmsg">' + esc(msg) + '</span>'
+        + '<span class="hdate">' + dt + '</span></div>';
+    }).join('');
+    body.querySelectorAll('.hist-item').forEach(function(el){
+      el.onclick = function(){ ghPreview(el.dataset.sha); };
+    });
+  }catch(e){
+    body.innerHTML = '<div class="srs" style="padding:8px 2px;color:var(--bad)">加载失败：' + esc(e.message) + '</div>';
+  }
+}
+
+/* 预览某个历史版本 */
+async function ghPreview(sha){
+  const body = document.getElementById('histBody');
+  body.innerHTML = '<div class="srs" style="padding:8px 2px">读取 ' + sha.slice(0, 7) + ' …</div>';
+  try{
+    const f = await ghGetFile(sha);
+    const o = JSON.parse(unb64(f.content));
+    if(!o.items || !o.items.length) throw new Error('该版本内容为空');
+    previewSnap = { sha: sha, items: o.items, chapters: o.chapters || CH_NAMES };
+    DATA = o.items;
+    if(o.chapters) CH_NAMES = o.chapters;
+    cur = 0; ED.idx = 0;
+    buildNav(); refreshStats(); goPractice(0);
+    renderDwList(); fillDrawerForm();
+    document.getElementById('pvSha').textContent = sha.slice(0, 7);
+    document.getElementById('pvbar').classList.add('show');
+    closeMask('histMask');
+    paintSync();
+    toast('预览 ' + sha.slice(0, 7) + '：' + DATA.length + ' 题');
+  }catch(e){
+    body.innerHTML = '<div class="srs" style="padding:8px 2px;color:var(--bad)">读取失败：' + esc(e.message) + '</div>';
+  }
+}
+
+async function ghRollback(){
+  if(!previewSnap){ return; }
+  if(!gh.token){ openCfg(); return; }
+  const s = previewSnap;
+  if(!window.__rbOK){
+    const b = document.getElementById('btnPvApply');
+    b.textContent = '⚠ 再点一次确认回滚';
+    window.__rbOK = setTimeout(function(){ b.textContent = '回滚到此版本'; window.__rbOK = null; }, 3000);
+    return;
+  }
+  clearTimeout(window.__rbOK); window.__rbOK = null;
+  const b = document.getElementById('btnPvApply');
+  b.disabled = true; b.textContent = '回滚中…';
+  try{
+    const f = await ghGetFile();                 // 当前 sha，保证快进提交
+    applyRemote(s, undefined);                   // 先把快照载入内存
+    const res = await ghPutFile(
+      bankPayload(),
+      '回滚题库到 ' + s.sha.slice(0, 7) + ' · ' + new Date().toLocaleString('zh-CN'),
+      f.sha
+    );
+    bankMeta.sha = res.content.sha;
+    bankMeta.dirty = false;
+    previewSnap = null;
+    document.getElementById('pvbar').classList.remove('show');
+    saveBank(false);
+    toast('✓ 已回滚到 ' + s.sha.slice(0, 7) + ' 并提交');
+  }catch(e){
+    ghErr('回滚失败', e);
+  }finally{
+    b.disabled = false; b.textContent = '回滚到此版本'; paintSync();
+  }
+}
+
+function exitPreview(){
+  previewSnap = null;
+  document.getElementById('pvbar').classList.remove('show');
+  let raw = null;
+  try{ raw = JSON.parse(localStorage.getItem(BANK_KEY) || 'null'); }catch(e){}
+  if(raw && Array.isArray(raw.items) && raw.items.length){
+    DATA = raw.items; CH_NAMES = raw.chapters || CH_NAMES;
+  } else {
+    DATA = JSON.parse(BUILTIN_JSON); CH_NAMES = JSON.parse(BUILTIN_CH);
+  }
+  cur = 0; ED.idx = 0;
+  buildNav(); refreshStats(); goPractice(0);
+  renderDwList(); fillDrawerForm();
+  paintSync();
+  toast('已退出预览');
+}
+
+/* 设置弹窗 */
+function closeMask(id){ document.getElementById(id).classList.remove('show'); }
+function openCfg(){
+  document.getElementById('ghOwner').value = gh.owner;
+  document.getElementById('ghRepo').value = gh.repo;
+  document.getElementById('ghBranch').value = gh.branch;
+  document.getElementById('ghPath').value = gh.path;
+  if(document.getElementById('ghProxy')) document.getElementById('ghProxy').value = gh.proxy || '';
+  document.getElementById('ghToken').value = gh.token;
+  document.getElementById('cfgMask').classList.add('show');
+}
+async function ghTestCfg(){
+  const o = document.getElementById('ghOwner').value.trim();
+  const r = document.getElementById('ghRepo').value.trim();
+  const st = document.getElementById('cfgStatus');
+  if(!o || !r){ st.textContent = '⚠ 先填 owner 和 repo'; return; }
+  const btn = document.getElementById('btnCfgTest');
+  btn.disabled = true; btn.textContent = '检测中…';
+  st.textContent = '正在连接 api.github.com …';
+  const saved = { owner: gh.owner, repo: gh.repo, token: gh.token };
+  gh.owner = o; gh.repo = r; gh.token = document.getElementById('ghToken').value.trim();
+  try{
+    const info = await ghFetch(GH_API + '/repos/' + o + '/' + r);
+    document.getElementById('ghBranch').value = info.default_branch || 'main';
+    st.innerHTML = '✓ 连接成功 · 默认分支 <b>' + esc(info.default_branch || 'main') + '</b> · '
+      + (info.private ? '⚠ 仓库是私有，GitHub Pages 需公开仓库' : '公开仓库 ✓')
+      + '<br>接下来填 token → 保存 → 点「上传」即可首次同步。';
+  }catch(e){
+    st.innerHTML = '✗ 检测失败：' + esc(e.message);
+  }finally{
+    gh.owner = saved.owner; gh.repo = saved.repo; gh.token = saved.token;
+    btn.disabled = false; btn.textContent = '检测仓库';
+  }
+}
+
+/* ================= 题库编辑器（抽屉） ================= */
+/* ================= 多题库管理 ================= */
+function paintBanks(){
+  const sel = document.getElementById('bankSel');
+  if(sel){
+    sel.innerHTML = BANKS.map(function(b){
+      return '<option value="' + esc(b.id) + '">' + esc(b.name) + '（' + b.items.length + ' 题）</option>';
+    }).join('');
+    sel.value = activeBank;
+  }
+  const c = document.getElementById('bankCnt');
+  if(c) c.textContent = '共 ' + BANKS.length + ' 个 · 当前 ' + DATA.length + ' 题';
+}
+
+function refreshAllViews(){
+  const empty = !DATA.length;
+  const tip = document.getElementById('emptyTip');
+  const card = document.getElementById('card');
+  if(tip) tip.style.display = empty ? 'block' : 'none';
+  if(card) card.style.display = empty ? 'none' : '';
+  if(empty){
+    const nav = document.getElementById('navbar');
+    if(nav) nav.innerHTML = '<span class="srs" style="padding:6px 10px">当前题库还没有题目</span>';
+    refreshStats();
+    renderDwList(); fillDrawerForm();
+    return;
+  }
+  buildNav(); refreshStats();
+  if(view === 'practice') renderCard(); else renderList();
+  renderDwList(); fillDrawerForm();
+}
+
+function switchBank(id){
+  if(!bankById(id) || id === activeBank) return;
+  activeBank = id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank();
+  toast('已切换到「' + curBank().name + '」');
+}
+
+function bankAdd(name){
+  const b = newBank(name, {}, []);
+  BANKS.push(b);
+  activeBank = b.id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank(true);
+  return b;
+}
+
+function bankRename(){
+  const b = curBank();
+  if(!b) return;
+  const name = prompt('重命名题库', b.name);
+  if(name === null) return;
+  const t = name.trim();
+  if(!t) return;
+  b.name = t;
+  saveBank(true);
+  paintBanks();
+  toast('已重命名为「' + t + '」');
+}
+
+function bankDel(){
+  const b = curBank();
+  if(!b) return;
+  if(BANKS.length <= 1){ toast('✗ 至少要保留一个题库'); return; }
+  if(!confirm('删除题库「' + b.name + '」（' + b.items.length + ' 道题）？\n该题库的练习记录也会一并清除，此操作不可撤销。')) return;
+  const pre = b.id + '|';
+  Object.keys(state.rec).forEach(function(k){ if(k.indexOf(pre) === 0) delete state.rec[k]; });
+  if(state.draft) Object.keys(state.draft).forEach(function(k){ if(k.indexOf(pre) === 0) delete state.draft[k]; });
+  save();
+  BANKS = BANKS.filter(function(x){ return x.id !== b.id; });
+  activeBank = BANKS[0].id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank(true);
+  toast('已删除题库「' + b.name + '」');
+}
+
+/* ================= 批量导入 ================= */
+/* 按记录切分表格文本：支持双引号包裹、引号内换行 / 分隔符、"" 转义（Excel 导出即此格式） */
+function parseTable(text, sep){
+  const rows = [];
+  let row = [], cur = '', q = false;
+  for(let i = 0; i < text.length; i++){
+    const ch = text[i];
+    if(q){
+      if(ch === '"'){
+        if(text[i + 1] === '"'){ cur += '"'; i++; }
+        else q = false;
+      } else cur += ch;
+    } else if(ch === '"'){ q = true; }
+    else if(ch === sep){ row.push(cur); cur = ''; }
+    else if(ch === '\n'){ row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  row.push(cur);
+  if(row.length > 1 || String(row[0]).trim()) rows.push(row);
+  return rows;
+}
+
+/* 单元格里用字面 \n 表示换行 */
+function unescNl(s){
+  return String(s == null ? '' : s).replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+}
+
+function chapterIdOf(rawv, chapters){
+  const t = String(rawv == null ? '' : rawv).trim();
+  if(!t) return null;
+  if(/^\d+$/.test(t)) return Number(t);
+  for(const k in chapters){ if(chapters[k] === t) return Number(k); }
+  const m = t.match(/第\s*(\d+)\s*章/);
+  if(m) return Number(m[1]);
+  return -1;                       // -1 = 需要新建章节
+}
+
+const BULK_HEAD = {
+  no: ['题号', '序号', '编号', 'no', 'id', 'number'],
+  ch: ['章节', '章', 'chapter', 'ch'],
+  q:  ['题目', '题干', '问题', 'question', 'title', 'stem'],
+  a:  ['答案', '解答', 'answer', 'ans']
+};
+
+function parseBulk(text){
+  const raw = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+  if(!raw) throw new Error('内容为空');
+  /* --- JSON --- */
+  if(raw.charAt(0) === '[' || raw.charAt(0) === '{'){
+    let o;
+    try{ o = JSON.parse(raw); }catch(e){ throw new Error('JSON 解析失败：' + e.message); }
+    const arr = Array.isArray(o) ? o : (o.items || o.data || []);
+    if(!Array.isArray(arr) || !arr.length) throw new Error('JSON 里没有题目数组');
+    const items = arr.map(function(it){
+      return {
+        no: String(it.no != null ? it.no : (it.id != null ? it.id : '')).trim(),
+        chapterRaw: String(it.chapter == null ? '' : it.chapter).trim(),
+        question: unescNl(it.question || it.q || it.title || it.stem || ''),
+        answer: unescNl(it.answer || it.a || it.ans || '')
+      };
+    });
+    return { items: items, chapters: (Array.isArray(o) ? {} : (o.chapters || {})) };
+  }
+  /* --- 表格文本 --- */
+  let sep = '\t';
+  if(raw.indexOf('\t') < 0){
+    if(raw.indexOf(',') >= 0) sep = ',';
+    else if(raw.indexOf('|') >= 0) sep = '|';
+  }
+  let rows = parseTable(raw, sep);
+  /* 丢掉注释行（首格以 # 开头）和全空行 */
+  rows = rows.filter(function(r){
+    const first = String(r[0] == null ? '' : r[0]).trim();
+    if(first.charAt(0) === '#') return false;
+    return r.some(function(x){ return String(x).trim(); });
+  });
+  if(!rows.length) throw new Error('没有有效数据行');
+
+  /* 表头识别：首行每个非空单元格都必须是已知列名，才算表头（避免把数据行当表头） */
+  let map = null;
+  const h0 = rows[0].map(function(c){ return String(c).trim().toLowerCase(); });
+  const allHead = BULK_HEAD.no.concat(BULK_HEAD.ch, BULK_HEAD.q, BULK_HEAD.a);
+  const nonEmpty = h0.filter(function(h){ return !!h; });
+  const hits = h0.filter(function(h){ return allHead.indexOf(h) >= 0; });
+  if(hits.length >= 2 && hits.length === nonEmpty.length){
+    map = {};
+    h0.forEach(function(h, i){
+      if(BULK_HEAD.no.indexOf(h) >= 0) map.no = i;
+      else if(BULK_HEAD.ch.indexOf(h) >= 0) map.ch = i;
+      else if(BULK_HEAD.q.indexOf(h) >= 0) map.q = i;
+      else if(BULK_HEAD.a.indexOf(h) >= 0) map.a = i;
+    });
+    rows = rows.slice(1);
+  }
+
+  const out = [];
+  rows.forEach(function(cols){
+    const c = cols.map(function(x){ return String(x).trim(); });
+    if(!c.length) return;
+    const blank = c.every(function(x){ return !x; });
+    if(blank) return;
+    let no = '', ch = '', q = '', a = '';
+    if(map){
+      no = (map.no != null && c[map.no]) ? c[map.no] : '';
+      ch = (map.ch != null && c[map.ch]) ? c[map.ch] : '';
+      q  = (map.q  != null && c[map.q])  ? c[map.q]  : '';
+      a  = (map.a  != null && c[map.a])  ? c[map.a]  : '';
+      if(!q && !a) return;
+    } else if(c.length >= 4){
+      no = c[0]; ch = c[1]; q = c[2]; a = c.slice(3).join(' ');
+    } else if(c.length === 3){
+      no = c[0]; q = c[1]; a = c[2];
+    } else if(c.length === 2){
+      q = c[0]; a = c[1];
+    } else return;
+    out.push({ no: no, chapterRaw: ch, question: unescNl(q), answer: unescNl(a) });
+  });
+  if(!out.length) throw new Error('没有解析出题目，检查分隔符 / 列数是否正确');
+  return { items: out, chapters: {} };
+}
+
+function renderBulkPreview(parsed){
+  const box = document.getElementById('bulkPrev');
+  const nEl = document.getElementById('bulkN');
+  if(!box) return;
+  if(!parsed){
+    try{ parsed = parseBulk(document.getElementById('bulkText').value); }
+    catch(e){
+      box.innerHTML = '<span class="err">✗ ' + esc(e.message) + '</span>';
+      if(nEl) nEl.textContent = '解析失败';
+      return;
+    }
+  }
+  if(nEl) nEl.textContent = '解析出 ' + parsed.items.length + ' 题';
+  const head = parsed.items.slice(0, 5).map(function(it, i){
+    const q = it.question || '';
+    return (i + 1) + '. [' + esc(it.chapterRaw || '自动章节') + '] ' +
+           esc(it.no ? it.no + ' ' : '') + esc(q.slice(0, 58)) + (q.length > 58 ? '…' : '');
+  }).join('\n');
+  box.innerHTML = '<b>共 ' + parsed.items.length + ' 题</b>（下方预览前 5 条）\n' + head;
+}
+
+function doBulkImport(){
+  const ta = document.getElementById('bulkText');
+  let parsed;
+  try{ parsed = parseBulk(ta.value); }
+  catch(e){ toast('✗ ' + e.message); return; }
+  const bank = bankById(document.getElementById('bulkTarget').value);
+  if(!bank){ toast('✗ 目标题库不存在'); return; }
+  const append = document.getElementById('bulkAppend').checked;
+  if(!append && bank.items.length){
+    if(!confirm('将【替换】题库「' + bank.name + '」现有的 ' + bank.items.length + ' 道题，确定？')) return;
+    bank.items = [];
+  }
+  if(parsed.chapters) Object.assign(bank.chapters, parsed.chapters);
+
+  const keys = Object.keys(bank.chapters).map(Number).filter(function(n){ return !isNaN(n); });
+  let nextCh = keys.length ? Math.max.apply(null, keys) : 0;
   
