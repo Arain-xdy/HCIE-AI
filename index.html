@@ -3249,4 +3249,1078 @@ var LAB = (function(){
     var hasScript = new RegExp("re\\.sub\\(\\s*r?['\"]" + TAG_SCRIPT_OPEN, 'i').test(code);
     var hasCode = /re\.sub\(\s*r?['"]<code/i.test(code);
     var hasStyle = /re\.sub\(\s*r?['"]<style/i.test(code);
-    var hasTag = /re\.sub\(\s*r?['"]<\.\*\?>[
+    var hasTag = /re\.sub\(\s*r?['"]<\.\*\?>['"]/i.test(code) || /re\.sub\(\s*r?['"][^'"]*<\.\*\?>[^'"]*['"]/i.test(code);
+    if(!hasTag){
+      return 'NameError / 结果异常：没有找到去标签的正则 re.sub(r\'<.*?>\', \'\', ...)，请检查第 5 条。';
+    }
+    var s = content;
+    if(hasScript) s = s.replace(RE_SCRIPT_BLOCK, '');
+    if(hasCode) s = s.replace(/<code[\s\S]*?<\/code>/gi, '');
+    if(hasStyle) s = s.replace(/<style[\s\S]*?<\/style>/gi, '');
+    s = s.replace(/<[^>]*>/g, '');
+    s = s.split(/\s+/).join('');
+    s = s.replace(/[^\w\u4e00-\u9fa5\s]/g, '');
+    return s;
+  }
+
+  function doBash(args){
+    var f = args.filter(function(a){ return a.charAt(0) !== '-'; })[0];
+    if(!f) return out('bash: 缺少脚本名', 'to-err');
+    var p = norm(f, S.cwd);
+    if(!isFile(p)) return out('bash: ' + f + ': No such file or directory', 'to-err');
+    var name = base(p);
+
+    if(name === 'msrun_launcher.sh'){
+      var logp = norm('output/msrun_log/worker_0.log', S.cwd);
+      chain(dirname(logp)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+      var lc = S.fs[p].c || '';
+      var strat = /only_save_strategy:\s*True/.test((S.fs[norm('finetune_baichuan2_7b_lora.yaml', S.cwd)] || {}).c || '');
+      var body = strat
+        ? '[INFO] only_save_strategy=True, only dump strategy, skip training\n[INFO] save strategy -> output/strategy/ckpt_strategy_rank_0.ckpt\n[INFO] msrun finished (0.8s)'
+        : '[INFO] epoch 1/1 step 1/100 loss 2.31\n[INFO] epoch 1/1 step 100/100 loss 1.86\n[INFO] save checkpoint -> output/checkpoint\n[INFO] msrun finished, 2 workers, cost 6m12s';
+      S.fs[logp] = {t:'f', c: body};
+      var sp = norm('output/strategy/ckpt_strategy_rank_0.ckpt', S.cwd);
+      if(strat){ chain(dirname(sp)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; }); S.fs[sp] = {t:'f', c: '(strategy)'}; }
+      return out('msrun: launch 2 workers in background\n后台运行中，查看日志： cat output/msrun_log/worker_0.log', 'to-ok');
+    }
+
+    if(name === 'train.sh'){
+      var mainp = norm('main_without_tokenizer.py', S.cwd);
+      var mainc = (S.fs[mainp] || {}).c || '';
+      if(!/import\s+torch_npu/.test(mainc) || !/transfer_to_npu/.test(mainc)){
+        return out('OSError: libascendcl.so: cannot open shared object file: No such file or directory\n提示：main_without_tokenizer.py 还没加 torch_npu 适配代码', 'to-err');
+      }
+      var shc = S.fs[p].c || '';
+      if(!/source\s+env_npu\.sh/.test(shc)){
+        return out('torchrun: command not found\n提示：train.sh 里缺少 source env_npu.sh', 'to-err');
+      }
+      out('[INFO] torchrun: 1 process', 'to-dim');
+      out('[INFO] trainable params: 4,194,304 || all params: 6,247,430,144', 'to-dim');
+      out('[INFO] step 10/10 loss 1.204', 'to-dim');
+      out('train finished. （另开窗口 watch -n1 npu-smi info 看 AI Core）', 'to-ok');
+      return;
+    }
+
+    if(/convert_all\.sh$/.test(name)){
+      var sh = S.fs[p].c || '';
+      if(!/pytorch_model-00002-of-00002\.bin/.test(sh)){
+        return out('FileNotFoundError: ./t5-v1_1-xxl/pytorch_model-00002-of-00002.bin\n提示：convert_all.sh 还缺第二个分片', 'to-err');
+      }
+      out('[INFO] convert t5 shard 1/2 ... done', 'to-dim');
+      out('[INFO] convert t5 shard 2/2 ... done', 'to-ok');
+      out('convert_all.sh finished', 'to-ok');
+      return;
+    }
+    out('INFO: ' + name + ' executed', 'to-ok');
+  }
+
+  /* ---------- Tab 补全 ---------- */
+  function complete(){
+    var inp = S.el.cmd;
+    var val = inp.textContent || '';
+    var pos = caretPos(inp);
+    var head = val.slice(0, pos);
+    var m = head.match(/(^|[\s])([^\s]*)$/);
+    var tok = m ? m[2] : '';
+    var isCmdPos = !/\S/.test(head.slice(0, head.length - tok.length));
+    var pool = [], prefLen = 0;
+
+    if(isCmdPos){
+      pool = CMDS.slice();
+      // python 文件也可直接执行（python 文件名）
+    } else {
+      var slash = tok.lastIndexOf('/');
+      var dirPart = slash >= 0 ? tok.slice(0, slash + 1) : '';
+      var basePart = slash >= 0 ? tok.slice(slash + 1) : tok;
+      var dirAbs = norm(dirPart || '.', S.cwd);
+      if(isFile(dirAbs)) return false;
+      var kids = Object.keys(S.fs).filter(function(k){ return dirname(k) === dirAbs; })
+        .map(function(k){ return base(k) + (S.fs[k].t === 'd' ? '/' : ''); }).sort();
+      pool = kids.map(function(x){ return dirPart + x; });
+      // 第二个词位置：合并子命令 / 常用参数
+      var words = head.trim().split(/\s+/);
+      if(words.length <= 2 && !dirPart){
+        var subs = SUBS[words[0]] || [];
+        pool = pool.concat(subs);
+      }
+    }
+
+    var hits = pool.filter(function(x){ return x.indexOf(tok) === 0; });
+    if(!hits.length){
+      S.el.sug.hidden = true;
+      out('（没有可补全的项）', 'to-dim');
+      return true;   // 阻止默认 tab
+    }
+    var common = hits.length === 1 ? hits[0] : commonPrefix(hits);
+    if(common.length > tok.length){
+      var nv = val.slice(0, pos - tok.length) + common + val.slice(pos);
+      inp.textContent = nv;
+      var np = pos - tok.length + common.length;
+      setCaret(inp, np);
+      if(hits.length === 1){
+        S.el.sug.hidden = true;
+        return true;
+      }
+    }
+    // 多个候选项：列出
+    var box = S.el.sug;
+    box.hidden = false;
+    box.innerHTML = hits.slice(0, 40).map(function(x){ return '<b>' + esc(x) + '</b>'; }).join('') +
+      (hits.length > 40 ? '<span>…共 ' + hits.length + ' 项</span>' : '');
+    return true;
+  }
+  function commonPrefix(arr){
+    if(!arr.length) return '';
+    var p = arr[0];
+    for(var i = 1; i < arr.length; i++){
+      var j = 0;
+      while(j < p.length && j < arr[i].length && p.charAt(j) === arr[i].charAt(j)) j++;
+      p = p.slice(0, j);
+    }
+    return p;
+  }
+
+  /* ---------- vim (v9.2) ---------- */
+  function vimOpen(arg){
+    /* 打开 vim 前先让终端命令框失焦，避免按键/输入落到 shell */
+    if(!arg) return out('vim: 需要文件名', 'to-err');
+    var p = norm(arg, S.cwd);
+    if(isDir(p)) return out('vim: ' + arg + ': Is a directory', 'to-err');
+    var existed = !!S.fs[p];
+    var content = existed ? String(S.fs[p].c) : '';
+    S.vim = {
+      path: p, existed: existed, lines: content.split('\n'), row: 0, col: 0,
+      mode: 'normal', num: '', op: '', reg: '', regLine: false, undo: [], redo: [],
+      search: null, dirty: false, anchor: {r: 0, c: 0}
+    };
+    if(!existed || !S.vim.lines.length) S.vim.lines = [''];
+    S.el.vimName.textContent = arg;
+    S.el.vim.classList.add('on');
+    if(S.el.term) S.el.term.classList.add('vim-on');
+    try{ S.el.cmd.setAttribute('contenteditable', 'false'); }catch(e){}
+    S.el.vimTa.value = S.vim.lines.join('\n');
+    vimMsg('');
+    setMode('normal');
+    renderVim();
+    try{ S.el.vimTa.focus({ preventScroll: true }); }catch(e){ S.el.vimTa.focus(); }
+  }
+
+  function vimClose(){
+    S.el.vim.classList.remove('on');
+    S.el.vimCmdbar.classList.remove('on');
+    vimMsg('');
+    if(S.el.term) S.el.term.classList.remove('vim-on');
+    try{ S.el.cmd.setAttribute('contenteditable', 'true'); }catch(e){}
+    S.vim = null;
+    S.el.cmd.focus();
+    try{ setCaret(S.el.cmd, (S.el.cmd.textContent || '').length); }catch(e){}
+  }
+
+  function setMode(m){
+    var v = S.vim; if(!v) return;
+    v.mode = m;
+    var md = S.el.vimMode;
+    md.className = 'md' + (m === 'insert' ? ' insert' : (m === 'visual' ? ' visual' : (m === 'command' ? ' command' : '')));
+    md.textContent = m === 'insert' ? 'INSERT' : (m === 'visual' ? 'VISUAL' : (m === 'command' ? 'cmd' : 'normal'));
+    S.el.vimTa.readOnly = (m !== 'insert');
+    S.el.vimTa.classList.toggle('noclick', m !== 'insert');
+  }
+
+  function vimSyncFromTa(){
+    var v = S.vim; if(!v) return;
+    var val = S.el.vimTa.value;
+    v.lines = val.split('\n');
+    var pos = S.el.vimTa.selectionStart;
+    var head = val.slice(0, pos);
+    v.row = (head.match(/\n/g) || []).length;
+    v.col = pos - head.lastIndexOf('\n') - 1;
+    if(v.row >= v.lines.length) v.row = v.lines.length - 1;
+    if(v.row < 0) v.row = 0;
+    if(v.col > v.lines[v.row].length) v.col = v.lines[v.row].length;
+    if(v.col < 0) v.col = 0;
+  }
+
+  function vimPos(){
+    var v = S.vim, pos = 0;
+    for(var i = 0; i < v.row; i++) pos += v.lines[i].length + 1;
+    return pos + Math.min(v.col, v.lines[v.row].length);
+  }
+
+  function vimCaret(){
+    var v = S.vim; if(!v) return;
+    if(v.mode === 'insert' || v.mode === 'command'){ return; }   /* 输入/命令栏模式不抢焦点 */
+    var ta = S.el.vimTa, pos = vimPos();
+    var end = (v.mode === 'visual') ? vimPosOf(v.anchor) : pos;
+    var a = Math.min(pos, end), b = Math.min(Math.max(pos, end) + 1, ta.value.length);
+    ta.setSelectionRange(a, Math.max(b, a + (v.mode === 'visual' ? 0 : 1)));
+    try{ ta.focus({ preventScroll: true }); }catch(e){ ta.focus(); }
+  }
+
+  function vimPosOf(rc){
+    var v = S.vim, pos = 0;
+    for(var i = 0; i < rc.r; i++) pos += v.lines[i].length + 1;
+    return pos + Math.min(rc.c, v.lines[rc.r].length);
+  }
+
+  function vimSnap(){
+    var v = S.vim;
+    v.undo.push(v.lines.join('\n'));
+    if(v.undo.length > 80) v.undo.shift();
+    v.redo = [];
+  }
+
+  function vimSetLines(arr, keepRow){
+    var v = S.vim;
+    v.lines = arr.length ? arr : [''];
+    if(keepRow !== false){
+      if(v.row >= v.lines.length) v.row = v.lines.length - 1;
+      if(v.col > v.lines[v.row].length) v.col = v.lines[v.row].length;
+    }
+    v.dirty = true;
+    renderVim();
+  }
+
+  function vimWrite(){
+    var v = S.vim;
+    if(!isDir(dirname(v.path))) chain(dirname(v.path)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+    S.fs[v.path] = {t:'f', c: v.lines.join('\n')};
+    v.dirty = false; v.existed = true;
+    vimMsg('"' + base(v.path) + '" ' + v.lines.length + 'L written', 'ok');
+    renderVim();
+    if(S.item && S.el && S.el.check && S.el.check.classList.contains('on')){ try{ check(S.item, true); }catch(e){} }
+
+  }
+
+  function renderVim(){
+    var v = S.vim; if(!v) return;
+    if(S.el.vimTa.value !== v.lines.join('\n')) S.el.vimTa.value = v.lines.join('\n');
+    var g = [];
+    for(var i = 0; i < v.lines.length; i++){
+      g.push(i === v.row ? '<span class="cur">' + (i + 1) + '</span>' : (i + 1));
+    }
+    S.el.vimGutter.innerHTML = g.join('\n');
+    S.el.vimPos.textContent = (v.row + 1) + ',' + (v.col + 1);
+    S.el.vimDirty.textContent = v.dirty ? '● 未保存' : '';
+    S.el.vimDirty.style.color = v.dirty ? '#f0c674' : '#6b7c8f';
+    if(v.mode !== 'insert'){ vimCaret(); vimScrollToCursor(); }
+    S.el.vimGutter.scrollTop = S.el.vimTa.scrollTop;
+  }
+
+  function vimInsertAt(col){
+    var v = S.vim; if(!v) return;
+    v.col = Math.max(0, Math.min(v.lines[v.row].length, col));
+    vimCaret();
+    setMode('insert');
+    vimScrollToCursor();
+  }
+
+  function vimScrollToCursor(){
+    var ta = S.el.vimTa, v = S.vim; if(!v) return;
+    var lh = parseFloat(getComputedStyle(ta).lineHeight) || 22;
+    var top = v.row * lh, bottom = top + lh;
+    if(top < ta.scrollTop) ta.scrollTop = top;
+    else if(bottom > ta.scrollTop + ta.clientHeight) ta.scrollTop = bottom - ta.clientHeight;
+    S.el.vimGutter.scrollTop = ta.scrollTop;
+  }
+
+  function vimGoto(row, col){
+    var v = S.vim;
+    v.row = Math.max(0, Math.min(v.lines.length - 1, row));
+    if(col === undefined) col = v.col;
+    v.col = Math.max(0, Math.min(v.lines[v.row].length, col));
+    renderVim();
+  }
+
+  function vimWordFwd(){
+    var v = S.vim, ln = v.lines[v.row];
+    var i = v.col;
+    while(i < ln.length && !/[\w]/.test(ln[i])) i++;
+    while(i < ln.length && /[\w]/.test(ln[i])) i++;
+    while(i < ln.length && !/[\w]/.test(ln[i])) i++;
+    if(i >= ln.length && v.row < v.lines.length - 1){ v.row++; v.col = 0; renderVim(); return; }
+    v.col = i; renderVim();
+  }
+
+  function vimWordBack(){
+    var v = S.vim, ln = v.lines[v.row];
+    var i = v.col;
+    if(i === 0 && v.row > 0){ v.row--; ln = v.lines[v.row]; i = ln.length; }
+    while(i > 0 && !/[\w]/.test(ln[i - 1])) i--;
+    while(i > 0 && /[\w]/.test(ln[i - 1])) i--;
+    v.col = i; renderVim();
+  }
+
+  function vimKey(e){
+    var v = S.vim; if(!v) return;
+    var k = e.key;
+
+    if(v.mode === 'insert'){
+      if(k === 'Escape'){
+        e.preventDefault();
+        vimSyncFromTa(); v.dirty = true; setMode('normal');
+        v.col = Math.max(0, v.col - 1);
+        renderVim();
+      } else if(k === 'Tab'){
+        e.preventDefault();
+        var ta = S.el.vimTa, p0 = ta.selectionStart, p1 = ta.selectionEnd;
+        if(!e.shiftKey){ ta.setRangeText('    ', p0, p1, 'end'); }
+        else {
+          var ls = ta.value.lastIndexOf('\n', p0 - 1) + 1;
+          var cut = Math.min(4, (ta.value.slice(ls).match(/^ */) || [''])[0].length);
+          if(cut > 0) ta.setRangeText('', ls, ls + cut, 'start');
+        }
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      return;
+    }
+
+    if(v.mode === 'command'){
+      if(k === 'Escape'){ e.preventDefault(); vimExitCmd(); }
+      return;
+    }
+
+    /* ---------------- normal ---------------- */
+    e.preventDefault();
+
+    if(v.mode === 'visual'){
+      switch(k){
+        case 'j': vimGoto(v.row + 1); break;
+        case 'k': vimGoto(v.row - 1); break;
+        case 'h': vimGoto(v.row, v.col - 1); break;
+        case 'l': vimGoto(v.row, v.col + 1); break;
+        case '0': vimGoto(v.row, 0); break;
+        case '$': vimGoto(v.row, v.lines[v.row].length); break;
+        case 'G': vimGoto(v.lines.length - 1); break;
+        case 'g': vimGoto(0); break;
+        case 'd': case 'x': vimVisualDelete(); break;
+        case 'y': vimVisualYank(); break;
+        case 'Escape': setMode('normal'); renderVim(); break;
+        default: break;
+      }
+      return;
+    }
+
+    if(v.op === 'r'){                    // r + 字符
+      v.op = ''; vimSnap();
+      var ln0 = v.lines[v.row];
+      if(v.col < ln0.length) v.lines[v.row] = ln0.slice(0, v.col) + k + ln0.slice(v.col + 1);
+      vimSetLines(v.lines); return;
+    }
+    if(/^[0-9]$/.test(k) && !(k === '0' && !v.num)){
+      v.num += k; if(v.num.length > 4) v.num = k; return;
+    }
+    var n = parseInt(v.num, 10) || 1;
+    var hadNum = !!v.num;
+    v.num = '';
+
+    if(v.op === 'd'){
+      v.op = '';
+      n = v.opNum || 1; v.opNum = 0;
+      vimSnap();
+      if(k === 'd'){ vimDeleteLines(n); return; }
+      if(k === 'w'){ vimDeleteWord(n); return; }
+      if(k === '$'){ v.lines[v.row] = v.lines[v.row].slice(0, v.col); vimSetLines(v.lines); return; }
+      if(k === 'G'){ v.lines.splice(v.row, v.lines.length - v.row); vimSetLines(v.lines); v.row = Math.max(0, v.lines.length - 1); renderVim(); return; }
+      return;
+    }
+    if(v.op === 'y'){
+      v.op = '';
+      n = v.opNum || 1; v.opNum = 0;
+      if(k === 'y'){ vimYankLines(n); return; }
+      if(k === 'w'){ v.reg = (v.lines[v.row].slice(v.col).match(/^\S+/) || [''])[0]; v.regLine = false; return; }
+      return;
+    }
+    if(v.op === 'g'){
+      v.op = '';
+      if(k === 'g'){ vimGoto(0, 0); return; }
+      return;
+    }
+
+    switch(k){
+      case 'h': vimGoto(v.row, v.col - n); break;
+      case 'l': vimGoto(v.row, v.col + n); break;
+      case 'j': vimGoto(v.row + n); break;
+      case 'k': vimGoto(v.row - n); break;
+      case '0': vimGoto(v.row, 0); break;
+      case '^': vimGoto(v.row, (v.lines[v.row].match(/^\s*/) || [''])[0].length); break;
+      case '$': vimGoto(v.row, v.lines[v.row].length); break;
+      case 'w': case 'W': vimWordFwd(); break;
+      case 'b': case 'B': vimWordBack(); break;
+      case 'G': vimGoto(hadNum ? n - 1 : v.lines.length - 1); break;
+      case 'g': v.op = 'g'; break;
+      case 'i': vimInsertAt(v.col); break;
+      case 'a': vimInsertAt(v.col + 1); break;
+      case 'A': vimInsertAt(v.lines[v.row].length); break;
+      case 'I': vimInsertAt(0); break;
+      case 'o': vimSnap(); v.lines.splice(v.row + 1, 0, ''); v.row++; v.col = 0;
+        vimSetLines(v.lines); vimInsertAt(0); break;
+      case 'O': vimSnap(); v.lines.splice(v.row, 0, ''); v.col = 0;
+        vimSetLines(v.lines); vimInsertAt(0); break;
+      case 'x': vimSnap(); vimDeleteChar(n); break;
+      case 'X': vimSnap();
+        for(var xi = 0; xi < n; xi++){
+          if(v.col > 0){ v.col--; v.lines[v.row] = v.lines[v.row].slice(0, v.col) + v.lines[v.row].slice(v.col + 1); }
+        }
+        vimSetLines(v.lines); break;
+      case 'd': v.op = 'd'; v.opNum = hadNum ? n : 0; break;
+      case 'y': v.op = 'y'; v.opNum = hadNum ? n : 0; break;
+      case 'p': vimSnap(); vimPaste(true, n); break;
+      case 'P': vimSnap(); vimPaste(false, n); break;
+      case 'u':
+        if(v.undo.length){
+          v.redo.push(v.lines.join('\n'));
+          v.lines = v.undo.pop().split('\n');
+          vimSetLines(v.lines);
+          toast('undo');
+        } else toast('Already at oldest change');
+        break;
+      case 'r': v.op = 'r'; break;
+      case 'J': vimSnap(); vimJoin(n); break;
+      case 'D': vimSnap(); v.lines[v.row] = v.lines[v.row].slice(0, v.col); vimSetLines(v.lines); break;
+      case 'C': vimSnap(); v.lines[v.row] = v.lines[v.row].slice(0, v.col); vimSetLines(v.lines); setMode('insert'); break;
+      case 'v': case 'V':
+        v.anchor = { r: v.row, c: v.col };
+        setMode('visual'); renderVim(); break;
+      case 's': vimSnap(); vimDeleteChar(n); setMode('insert'); break;
+      case 'S': vimSnap(); v.lines[v.row] = ''; v.col = 0; vimSetLines(v.lines); setMode('insert'); break;
+      case ':': vimOpenCmd(':'); break;
+      case '/': vimOpenCmd('/'); break;
+      case 'n': vimSearchNext(1); break;
+      case 'N': vimSearchNext(-1); break;
+      case 'Escape': v.mode = 'normal'; v.op = ''; break;
+      case 'Enter': case 'ArrowDown': vimGoto(v.row + n); break;
+      case 'ArrowUp': vimGoto(v.row - n); break;
+      case 'ArrowLeft': vimGoto(v.row, v.col - n); break;
+      case 'ArrowRight': vimGoto(v.row, v.col + n); break;
+      case 'Delete': vimSnap(); vimDeleteChar(n); break;
+      case 'Backspace': vimSnap();
+        if(v.col > 0){
+          v.col--;
+          v.lines[v.row] = v.lines[v.row].slice(0, v.col) + v.lines[v.row].slice(v.col + 1);
+          vimSetLines(v.lines);
+        } else if(v.row > 0){
+          var prevLen = v.lines[v.row - 1].length;
+          v.lines[v.row - 1] += v.lines[v.row];
+          v.lines.splice(v.row, 1); v.row--; v.col = prevLen;
+          vimSetLines(v.lines);
+        }
+        break;
+      case 'Tab': vimGoto(v.row, v.col + 1); break;
+      default: break;
+    }
+    renderVim();
+  }
+
+  function vimDeleteChar(n){
+    var v = S.vim;
+    for(var i = 0; i < n; i++){
+      var ln = v.lines[v.row];
+      if(v.col < ln.length) v.lines[v.row] = ln.slice(0, v.col) + ln.slice(v.col + 1);
+      else if(v.row < v.lines.length - 1){ v.lines[v.row] += v.lines[v.row + 1]; v.lines.splice(v.row + 1, 1); }
+    }
+    vimSetLines(v.lines);
+  }
+
+  function vimDeleteLines(n){
+    var v = S.vim;
+    var cnt = Math.min(n, v.lines.length - v.row);
+    v.reg = v.lines.slice(v.row, v.row + cnt).join('\n'); v.regLine = true;
+    v.lines.splice(v.row, cnt);
+    vimSetLines(v.lines);
+  }
+
+  function vimDeleteWord(n){
+    var v = S.vim, ln = v.lines[v.row];
+    var re = /^\s*\S+/;
+    for(var i = 0; i < n; i++){
+      var m = ln.slice(v.col).match(re);
+      if(!m) break;
+      ln = ln.slice(0, v.col) + ln.slice(v.col + m[0].length);
+    }
+    v.lines[v.row] = ln;
+    vimSetLines(v.lines);
+  }
+
+  function vimYankLines(n){
+    var v = S.vim;
+    var cnt = Math.min(n, v.lines.length - v.row);
+    v.reg = v.lines.slice(v.row, v.row + cnt).join('\n');
+    v.regLine = true;
+    toast('已复制 ' + cnt + ' 行');
+  }
+
+  function vimPaste(after, n){
+    var v = S.vim;
+    if(!v.reg) return toast('寄存器为空');
+    var times = n || 1;
+    var at = after ? v.row + 1 : v.row;
+    var arr = v.lines.slice();
+    for(var t = 0; t < times; t++){
+      if(v.regLine){
+        var rows = v.reg.split('\n');
+        for(var i = 0; i < rows.length; i++) arr.splice(at + i + t * rows.length, 0, rows[i]);
+      } else {
+        arr[v.row] = arr[v.row].slice(0, v.col + (after ? 1 : 0)) + v.reg + arr[v.row].slice(v.col + (after ? 1 : 0));
+      }
+    }
+    vimSetLines(arr);
+  }
+
+  function vimJoin(n){
+    var v = S.vim;
+    for(var i = 1; i < (n || 2); i++){
+      if(v.row < v.lines.length - 1){
+        v.lines[v.row] = v.lines[v.row].replace(/\s+$/, '') + ' ' + v.lines[v.row + 1].replace(/^\s+/, '');
+        v.lines.splice(v.row + 1, 1);
+      }
+    }
+    vimSetLines(v.lines);
+  }
+
+  function vimVisualDelete(){
+    var v = S.vim; vimSnap();
+    var r1 = Math.min(v.anchor.r, v.row), r2 = Math.max(v.anchor.r, v.row);
+    var c1 = r1 === v.anchor.r ? v.anchor.c : 0;
+    var c2 = (r2 === v.row) ? v.col : v.lines[r2].length;
+    if(r1 === r2){
+      v.lines[r1] = v.lines[r1].slice(0, Math.min(c1, c2)) + v.lines[r1].slice(Math.max(c1, c2) + 1);
+      v.row = r1; v.col = Math.min(c1, c2);
+    } else {
+      v.lines.splice(r1 + 1, r2 - r1);
+      v.lines[r1] = v.lines[r1].slice(0, c1) + v.lines[r1].slice(c2 + 1);
+      v.row = r1; v.col = c1;
+    }
+    setMode('normal');
+    vimSetLines(v.lines);
+  }
+
+  function vimVisualYank(){
+    var v = S.vim;
+    var r1 = Math.min(v.anchor.r, v.row), r2 = Math.max(v.anchor.r, v.row);
+    v.reg = v.lines.slice(r1, r2 + 1).join('\n');
+    v.regLine = true;
+    setMode('normal');
+    toast('已复制 ' + (r2 - r1 + 1) + ' 行');
+  }
+
+  function vimOpenCmd(c){
+    var v = S.vim;
+    v.cmdMode = c;
+    S.el.vimPrompt.textContent = c;
+    S.el.vimCmdbar.classList.add('on');
+    S.el.vimCmdIn.value = '';
+    setMode('command');
+    S.el.vimCmdIn.focus();
+  }
+
+  function vimExitCmd(){
+    S.el.vimCmdbar.classList.remove('on');
+    if(S.vim) setMode('normal');
+    S.el.vimTa.focus();
+  }
+
+  function vimRunCmd(raw){
+    var v = S.vim; if(!v) return;
+    var c = String(raw || '').trim();
+    var kind = v.cmdMode;
+    S.el.vimCmdbar.classList.remove('on');
+    setMode('normal');
+    /* 命令执行完把焦点交回编辑区（vim 若已关闭则由 vimClose 接管） */
+    if(S.vim && S.el.vim.classList.contains('on')){
+      try{ S.el.vimTa.focus({ preventScroll: true }); }catch(e){}
+    }
+    if(kind === '/'){ if(c){ v.search = c; vimSearchNext(1); } return; }
+    if(c === 'w'){ vimWrite(); return; }
+    if(c === 'wq' || c === 'x' || c === 'wq!'){ vimWrite(); vimClose(); return; }
+    if(c === 'q'){ if(v.dirty){ vimMsg('E37: No write since last change (add ! to override)', 'err'); return; } vimClose(); return; }
+    if(c === 'q!'){ vimClose(); return; }
+    if(/^set\s+nu/.test(c)){ return; }
+    if(/^\d+$/.test(c)){ vimGoto(parseInt(c, 10) - 1, 0); return; }
+    if(/^%s\//.test(c) || /^s\//.test(c)){
+      var m = c.match(/^%?s\/(.*?)\/(.*?)\/(g?)$/);
+      if(m){
+        vimSnap();
+        var re = new RegExp(m[1], 'g');
+        v.lines = v.lines.map(function(l){ return l.replace(re, m[2]); });
+        vimSetLines(v.lines); return;
+      }
+    }
+    vimMsg('E492: Not an editor command: ' + c, 'err');
+  }
+
+  function vimSearchNext(dir){
+    var v = S.vim;
+    if(!v.search) return;
+    var re;
+    try{ re = new RegExp(v.search); }catch(e){ return; }
+    var nb = v.lines.length;
+    for(var i = 1; i <= nb; i++){
+      var idx = v.row + dir * i;
+      if(idx < 0) idx += nb;
+      if(idx >= nb) idx -= nb;
+      if(re.test(v.lines[idx])){
+        var m = v.lines[idx].match(re);
+        vimGoto(idx, m ? v.lines[idx].indexOf(m[0]) : 0);
+        return;
+      }
+    }
+    vimMsg('E486: Pattern not found: ' + v.search, 'err');
+  }
+
+  /* ---------- 视图渲染 ---------- */
+  function render(item){
+    var _isLabBank = isLabBank();
+    var body = document.body;
+    if(!_isLabBank){
+      body.classList.remove('lab-mode');
+      if(S.el){ S.el.wrap.style.display = 'none'; S.el.check.classList.remove('on'); }
+      return;
+    }
+    build();
+    S.el.wrap.style.display = 'block';
+    S.el.check.classList.remove('on');
+    S.el.check.innerHTML = '';
+    S.el.no.textContent = (CH_NAMES[item.chapter] || '') + ' · ' + (item.no || item.id);
+    S.el.task.textContent = item.title || '';
+    S.el.hint.innerHTML = renderMD(item.hint || item.solution || '（暂无提示）');
+    S.el.hint.hidden = true;
+    S.el.hintBtn.textContent = '💡 提示';
+
+    if(item.term){
+      body.classList.add('lab-mode');
+      S.el.term.style.display = 'flex';
+      load(item);
+    } else {
+      body.classList.remove('lab-mode');
+      S.el.term.style.display = 'none';
+    }
+  }
+
+  /* 按题缓存终端状态：切题保留内容，点「清除」才重置本题 */
+  var cache = {};
+  function snapState(){
+    if(!S.item || !S.fs || !S.el) return null;
+    var v = S.vim;
+    return {
+      root: S.root, cwd: S.cwd, env: S.env,
+      fs: JSON.parse(JSON.stringify(S.fs)),
+      fs0: S.fs0 ? JSON.parse(JSON.stringify(S.fs0)) : null,
+      hist: S.hist.slice(),
+      outHTML: S.el.out.innerHTML,
+      cmdText: S.el.cmd.textContent || '',
+      vim: v ? JSON.parse(JSON.stringify({
+        path:v.path, existed:v.existed, lines:v.lines, row:v.row, col:v.col, mode:v.mode,
+        num:v.num, op:v.op, reg:v.reg, regLine:v.regLine, undo:v.undo, redo:v.redo,
+        search:v.search, dirty:v.dirty, anchor:v.anchor
+      })) : null,
+      vimMsg: S.el.vimMsg ? S.el.vimMsg.textContent : ''
+    };
+  }
+  function applyState(st){
+    S.root = st.root; S.cwd = st.cwd; S.env = st.env;
+    S.fs = st.fs;
+    S.fs0 = st.fs0 || JSON.parse(JSON.stringify(st.fs));
+    S.hist = st.hist.slice();
+    S.el.out.innerHTML = st.outHTML;
+    S.el.cmd.textContent = st.cmdText;
+    S.el.sug.hidden = true;
+    if(st.vim){
+      S.vim = st.vim;
+      S.el.vimName.textContent = base(st.vim.path);
+      S.el.vimTa.value = st.vim.lines.join('\n');
+      S.el.vim.classList.add('on');
+      S.el.term.classList.add('vim-on');
+      renderVim();
+      try{ setMode(st.vim.mode); }catch(e){}
+      vimMsg(st.vimMsg || '');
+      S.el.vimCmdbar.classList.remove('on');
+    } else {
+      S.vim = null;
+      S.el.vim.classList.remove('on');
+      S.el.vimCmdbar.classList.remove('on');
+      S.el.term.classList.remove('vim-on');
+      vimMsg('');
+    }
+    paintPS();
+    S.el.out.scrollTop = S.el.out.scrollHeight;
+    if(!st.vim){ try{ S.el.cmd.focus(); }catch(e){} }
+  }
+
+  function load(item){
+    var t = item.term;
+    /* 切换前保存上一题终端状态；强制重置时不保存 */
+    if(!S._forceFresh){
+      var prev = snapState();
+      if(prev && S.item) cache[S.item.id] = prev;
+    }
+    S.item = item;
+    var st = (!S._forceFresh) ? cache[item.id] : null;
+    S._forceFresh = false;
+    if(st){
+      applyState(st);
+    } else {
+      S.root = t.root;
+      S.cwd = t.root;  /* v9.3：初始目录统一为 exam01 根，不进入子目录 */
+      S.env = t.env || '';
+      S.fs = buildFS(t);
+      S.fs0 = JSON.parse(JSON.stringify(S.fs));
+      S.hist = [];
+      S.vim = null;
+      S.el.vim.classList.remove('on');
+      S.el.vimCmdbar.classList.remove('on');
+      S.el.term.classList.remove('vim-on');
+      S.el.out.innerHTML = '';
+      S.el.sug.hidden = true;
+      S.el.cmd.textContent = '';
+      out('练习环境已就绪（模拟机架 · 不是真机，命令与文件均为本地模拟）', 'to-dim');
+      out('输入 help 查看可用命令；Tab 补全命令名和文件名。', 'to-dim');
+      out('', 'to-dim');
+      paintPS();
+      (function(){ try{ requestAnimationFrame(syncCmdIndent); }catch(e){ setTimeout(syncCmdIndent, 0); } })();
+      S.el.cmd.focus();
+    }
+    S.el.check.classList.remove('on');
+    S.el.check.innerHTML = '';
+    if(!item._ans0) item._ans0 = item.answer || '';
+  }
+
+  /* ---------- 校验（v9.2：有序 · 逐字） ---------- */
+  var PLAN_KEY = 'hcai-plan-v92:';
+  var ANS_KEY = 'hcai-ans-v93:';
+
+  /* 答案统一以题库数据 item.answer 为准：题库编辑器「答案」与检查面板「✏️ 编辑答案」同一份，
+     改动即时保存进题库（saveBank），刷新、上传 GitHub 都不丢，检查清单始终由同一份答案派生 */
+  function ansOf(item){ return item.answer || ''; }
+  function setAnsOf(item, txt){
+    item.answer = txt;
+    try{ localStorage.removeItem(ANS_KEY + item.id); }catch(e){}   /* 清掉历史遗留的独立答案覆盖 */
+    if(typeof saveBank === 'function') saveBank(true);             /* 立刻持久化到题库 */
+  }
+  function resetAnsOf(item){
+    try{ localStorage.removeItem(ANS_KEY + item.id); }catch(e){}
+    item.answer = item._ans0 || item.answer;
+    if(typeof saveBank === 'function') saveBank(true);
+  }
+
+  function _normAbs(p){
+    var a = [];
+    String(p).split('/').forEach(function(x){
+      if(!x || x === '.') return;
+      if(x === '..'){ a.pop(); return; }
+      a.push(x);
+    });
+    return '/' + a.join('/');
+  }
+  function _joinFrom(cwd, x){
+    x = String(x).replace(/^['"]|['"]$/g, '');
+    return /^\//.test(x) ? _normAbs(x) : _normAbs(cwd + '/' + x);
+  }
+  function _relTo(root, abs){
+    if(!root) return abs;
+    var r = String(root).replace(/\/+$/, '');
+    return abs.indexOf(r + '/') === 0 ? abs.slice(r.length + 1) : abs;
+  }
+
+  /* 从答案文本解析检查项：vim/vi 切换文件归属，cd 跟踪当前目录 */
+  var STRONG_CMD = /^(conda|cd|vim|vi|bash|sh|python3?|npu-smi|watch|clear|ls|ll|cat|mkdir|touch|rm|mv|cp|tree|pip)\b/;
+  var FALLBACK_CMD = /^(conda|cd|vim|vi|bash|sh|python3?|npu-smi|watch|clear|ls|ll|cat|mkdir|touch|rm|mv|cp|tree|pip|export|source|echo|help|history|pwd)\b/;
+
+  function planOf(item){
+    var t = item.term || {};
+    var root = t.root || '';
+    var cwd = root, cur = '', plan = [];
+    String(ansOf(item)).replace(/\r/g, '').split('\n').forEach(function(raw){
+      var line = raw.replace(/\s+$/, '');
+      if(!line.trim()) return;
+      if(/^\s*```/.test(line)) return;
+      var x = line.trim(), m;
+      if((m = x.match(/^cd\s+(.+)$/))){
+        cwd = _joinFrom(cwd, m[1]);
+        plan.push({ t: 'cmd', s: x, p: '', hint: '' });
+        return;
+      }
+      if((m = x.match(/^(?:vim|vi)\s+(\S+)\s*$/))){
+        cur = _relTo(root, _joinFrom(cwd, m[1]));
+        plan.push({ t: 'cmd', s: x, p: '', hint: '' });
+        return;
+      }
+      plan.push({ t: 'line', s: line.replace(/^\s+/, ''), p: cur, hint: '' });
+    });
+
+    /* 与内置骨架按顺序对齐：继承提示语、类型与文件路径 */
+    var base = t.plan || [], bi = 0;
+    plan.forEach(function(x){
+      var best = -1, bs = 0;
+      for(var i = bi; i < base.length; i++){
+        var v = sim(nz(base[i].s), nz(x.s));
+        if(v > bs){ bs = v; best = i; }
+        if(v >= 0.999){ best = i; bs = v; break; }
+      }
+      var b = (best >= 0 && bs >= 0.6) ? base[best] : null;
+      if(b){
+        bi = best + 1;
+        x.hint = b.hint || '';
+        if(b.t === 'rule') x.t = 'rule';
+        else if(b.t === 'cmd' || STRONG_CMD.test(x.s)) x.t = 'cmd';
+        else x.t = 'line';
+        if(x.t !== 'cmd' && !x.p) x.p = b.p || '';
+      } else {
+        x.t = FALLBACK_CMD.test(x.s) ? 'cmd' : 'line';
+      }
+    });
+    return plan;
+  }
+  function planToText(plan){
+    var out = [], cur = null;
+    plan.forEach(function(x){
+      var suf = x.hint ? '   # ' + x.hint : '';
+      if(x.t === 'cmd'){ out.push('$ ' + x.s + suf); return; }
+      if(x.p !== cur){ out.push('@' + (x.p || '')); cur = x.p; }
+      out.push(x.s + suf);
+    });
+    return out.join('\n');
+  }
+  function textToPlan(txt){
+    var plan = [], path = '';
+    String(txt).split('\n').forEach(function(raw){
+      var line = raw.replace(/\s+$/, '');
+      var hint = '';
+      var ci = line.indexOf('   # ');
+      if(ci > 0){ hint = line.slice(ci + 5).trim(); line = line.slice(0, ci); }
+      if(!line.trim() || /^\s*#/.test(line)) return;
+      if(/^\s*\$/.test(line)){
+        plan.push({ t: 'cmd', s: line.replace(/^\s*\$\s?/, ''), p: '', hint: hint });
+        return;
+      }
+      if(/^\s*@/.test(line)){
+        path = line.replace(/^\s*@\s?/, '').trim();
+        return;
+      }
+      plan.push({ t: 'line', s: line.replace(/^\s+/, ''), p: path, hint: hint });
+    });
+    return plan;
+  }
+
+  function nz(x){ return String(x == null ? '' : x).replace(/\s+/g, ''); }
+
+  function lev(a, b){
+    var m = a.length, n = b.length;
+    if(!m) return n;
+    if(!n) return m;
+    if(m * n > 60000) return Math.max(m, n);
+    var prev = new Array(n + 1), cur = new Array(n + 1), i, j;
+    for(j = 0; j <= n; j++) prev[j] = j;
+    for(i = 1; i <= m; i++){
+      cur[0] = i;
+      var ca = a.charAt(i - 1);
+      for(j = 1; j <= n; j++){
+        var cost = ca === b.charAt(j - 1) ? 0 : 1;
+        var v1 = prev[j] + 1, v2 = cur[j - 1] + 1, v3 = prev[j - 1] + cost;
+        cur[j] = v1 < v2 ? (v1 < v3 ? v1 : v3) : (v2 < v3 ? v2 : v3);
+      }
+      for(j = 0; j <= n; j++) prev[j] = cur[j];
+    }
+    return prev[n];
+  }
+
+  function sim(a, b){
+    if(!a && !b) return 1;
+    var L = Math.max(a.length, b.length);
+    if(!L) return 1;
+    return 1 - lev(a, b) / L;
+  }
+
+  // 命令历史（合并 \ 续行）
+  function histCmds(){
+    var arr = [], buf = null;
+    (S.hist || []).forEach(function(h){
+      var t = String(h).trim();
+      if(!t) return;
+      buf = (buf === null) ? t : (buf.replace(/\\$/, '').replace(/\s+$/, '') + ' ' + t);
+      if(/\\$/.test(buf)) return;
+      arr.push(buf.replace(/\\$/, '').trim());
+      buf = null;
+    });
+    if(buf) arr.push(buf.replace(/\\$/, '').trim());
+    return arr;
+  }
+
+  // 逐字 LCS（只忽略空白，标点也严格比较）
+  function strictDiff(actual, expect){
+    var a = String(actual || ''), b = String(expect || '');
+    var ai = [], bi = [], i, j;
+    for(i = 0; i < a.length; i++) if(!/\s/.test(a.charAt(i))) ai.push(i);
+    for(j = 0; j < b.length; j++) if(!/\s/.test(b.charAt(j))) bi.push(j);
+    var m = ai.length, n = bi.length;
+    var W = n + 1;
+    var dp = new Uint16Array((m + 1) * W);
+    for(i = 1; i <= m; i++){
+      var ca = a.charAt(ai[i - 1]).toLowerCase();
+      for(j = 1; j <= n; j++){
+        dp[i * W + j] = (ca === b.charAt(bi[j - 1]).toLowerCase())
+          ? dp[(i - 1) * W + j - 1] + 1
+          : Math.max(dp[(i - 1) * W + j], dp[i * W + j - 1]);
+      }
+    }
+    var okA = {}, okB = {};
+    i = m; j = n;
+    while(i > 0 && j > 0){
+      if(a.charAt(ai[i - 1]).toLowerCase() === b.charAt(bi[j - 1]).toLowerCase() && dp[i * W + j] === dp[(i - 1) * W + j - 1] + 1){
+        okA[ai[i - 1]] = 1; okB[bi[j - 1]] = 1; i--; j--;
+      } else if(dp[(i - 1) * W + j] >= dp[i * W + j - 1]){
+        i--;
+      } else {
+        j--;
+      }
+    }
+    var ah = '', bh = '';
+    for(var p1 = 0; p1 < a.length; p1++){
+      var c1 = a.charAt(p1);
+      if(/\s/.test(c1)){ ah += esc(c1); continue; }
+      ah += okA[p1] ? esc(c1) : '<b class="ch-bad">' + esc(c1) + '</b>';
+    }
+    for(var p2 = 0; p2 < b.length; p2++){
+      var c2 = b.charAt(p2);
+      if(/\s/.test(c2)){ bh += esc(c2); continue; }
+      bh += okB[p2] ? esc(c2) : '<b class="ch-miss">' + esc(c2) + '</b>';
+    }
+    return { a: ah, b: bh };
+  }
+
+  function diffHTML(actual, expect){ return strictDiff(actual, expect); }
+
+  function shortP(p){
+    if(!p) return '';
+    return String(p).replace(/^\/home\/ma-user\/work\/exam01\//, '');
+  }
+
+  function check(item, silent){
+    if(!item || !item.term) return;
+    var plan = planOf(item);
+    var hist = histCmds();
+    var usedCmd = {}, usedL = {}, fileCache = {};
+    var rows = [];
+
+    function fileLines(rel){
+      var abs = norm(rel || '', S.root);
+      if(fileCache[abs]) return fileCache[abs];
+      var node = S.fs[abs];
+      var arr = (node && typeof node.c === 'string') ? node.c.split('\n') : [];
+      fileCache[abs] = arr;
+      return arr;
+    }
+
+    function changed(rel){
+      var abs = norm(rel || '', S.root);
+      var o = S.fs0 && S.fs0[abs], c = S.fs[abs];
+      if(!o || o.t !== 'f') return true;
+      if(!c || c.t !== 'f') return true;
+      return String(o.c) !== String(c.c);
+    }
+
+    plan.forEach(function(st){
+      var want = nz(st.s);
+      var pool = (st.t === 'cmd') ? hist : fileLines(st.p);
+      var bi = -1, bs = -1;
+      for(var i = 0; i < pool.length; i++){
+        var key = (st.t === 'cmd') ? i : (st.p + '#' + i);
+        if(st.t === 'cmd' ? usedCmd[i] : usedL[key]) continue;
+        var s2 = sim(want, nz(pool[i]));
+        if(s2 > bs){ bs = s2; bi = i; }
+      }
+      var rec = { t: st.t, s: st.s, p: st.p, hint: st.hint, kind: 'miss', got: '', line: bi + 1, sim: bs };
+      if(bi >= 0 && bs >= 0.999){
+        rec.kind = 'ok'; rec.got = pool[bi];
+        if(st.t === 'cmd') usedCmd[bi] = 1; else usedL[st.p + '#' + bi] = 1;
+      } else if(bi >= 0 && bs >= 0.62){
+        rec.kind = 'near'; rec.got = pool[bi];
+        if(st.t === 'cmd') usedCmd[bi] = 1; else usedL[st.p + '#' + bi] = 1;
+        // 文件还没动过时，相似行只算「待办」，不判为写错
+        if(st.t === 'line' && !changed(st.p)){
+          rec.kind = 'miss'; rec.got = '';
+          usedL[st.p + '#' + bi] = 0;
+        }
+      }
+      rows.push(rec);
+    });
+
+    // 附加约束（如：某文件必须只剩 1 行）
+    (item.term.absent || []).forEach(function(a){
+      var abs = norm(a.path || '', S.root);
+      var c = (S.fs[abs] || {}).c;
+      var hitOk = false;
+      try{ hitOk = new RegExp(a.re, 'm').test(String(c == null ? '' : c)); }catch(e){}
+      rows.push({ t: 'rule', s: a.tip || ('文件 ' + (a.path || '') + ' 未满足约束'), p: a.path || '',
+                  kind: hitOk ? 'ok' : 'miss', got: '', line: 0, sim: hitOk ? 1 : 0 });
+    });
+
+    // 多写：命令历史里没被用到的；新建文件里没被用到的行
+    // 辅助命令（help/ls/pwd 等）不算多写，避免干扰判定
+    var AUX_CMD = /^(help|ls|ll|pwd|clear|history|cat|tree|date|whoami|echo)\b/;
+    var extras = [];
+    hist.forEach(function(h, i){
+      if(usedCmd[i]) return;
+      if(AUX_CMD.test(String(h).trim())) return;
+      extras.push({ t: 'cmd', s: h });
+    });
+    var seenP = {};
+    plan.forEach(function(st){ if(st.t === 'line' && st.p) seenP[st.p] = 1; });
+    Object.keys(seenP).forEach(function(rel){
+      var abs = norm(rel, S.root);
+      var old = S.fs0 && S.fs0[abs];
+      if(old && old.t === 'f' && String(old.c).trim()) return;   // 预置文件不算多写
+      fileLines(rel).forEach(function(l, i){
+        if(!l.trim()) return;
+        if(!usedL[rel + '#' + i]) extras.push({ t: 'line', s: l, p: rel, line: i + 1 });
+      });
+    });
+
+    var okN = 0, nearN = 0;
+    rows.forEach(function(r){ if(r.kind === 'ok') okN++; else if(r.kind === 'near') nearN++; });
+    var total = rows.length || 1;
+    var score = (okN + nearN * 0.5) / total;
+    renderCheck(rows, extras, score, item);
+
+    if(silent) return;
+    /* v9.13：与真题题库同一套策略——达到通过阈值即记录「已掌握」并进入记忆曲线，
+       多写项只做提示、不阻塞记录（原先要求 100% 一致且零多写，几乎无法达成） */
+    var pctN = Math.round(score * 100);
+    if(score >= PASS_RATE){
+      mark('ok', true);
+      toast('✓ 一致度 ' + pctN + '%' + (extras.length ? '（多写 ' + extras.length + ' 项，不计入）' : '') + ' · 已记录为已掌握');
+    } else {
+      mark('bad', true);
+      toast('一致度 ' + pctN + '%，按清单逐条补齐（达 ' + Math.round(PASS_RATE * 100) + '% 记为已掌握）');
+    }
+  }
+
+  function renderCheck(rows, extras, score, item){
+    var box = S.el.check;
+    var pct = Math.round(score * 100);
+    var cls = score >= 0.999 ? 'ok' : (score >= 0.6 ? 'mid' : 'bad');
+    var okN = 0, nearN = 0, missN = 0;
+    rows.forEach(function(r){
+      if(r.kind === 'ok') okN++; else if(r.kind === 'near') nearN++; else missN++;
+    });
+
+    var html = '<div class="lc-hd"><span class="lc-score ' + cls + '">' + pct + '%</span>' +
+      '<span class="lc-sum">' + okN + '/' + rows.length + ' 一致' +
+      (nearN ? ' · <b class="c-near">' + nearN + ' 有误</b>' : '') +
+      (missN ? ' · <b class="c-miss">' + missN + ' 遗漏</b>' : '') +
+      (extras.length ? ' · <b class="c-extra">' + extras.length + ' 多写</b>' : '') +
+      '</span>' +
+      '<span class="lc-tools"><button class="lc-btn" id="lcEdit" type="button">✏️ 编辑答案</button>' +
+      '<button class="lc-btn" id="lcResetPlan" type="button" title="恢复内置答案">↺ 还原</button></span></div>';
+
+    html += '<div class="lc-list">';
+    rows.forEach(function(r, i){
+      var loc = r.t === 'cmd' ? '<span class="lc-loc">命令</span>'
+        : (r.t === 'rule' ? '<span class="lc-loc">文件约束</span>'
+          : '<span class="lc-loc">' + esc(shortP(r.p)) + (r.line > 0 ? ':' + r.line : '') + '</span>');
+      if(r.kind === 'ok'){
+        html += '<div class="lc-it ok"><span class="lc-ic">✅</span><span class="lc-t">' + esc(r.s) + '</span>' + loc + '</div>';
+      } else if(r.kind === 'near'){
+        var df = diffHTML(r.got, r.s);
+        html += '<div class="lc-it near"><span class="lc-ic">✏️</span><div class="lc-body">' +
+          '<div class="lc-ln"><span class="lc-k">期望</span><code>' + df.b + '</code></div>' +
+          '<d
