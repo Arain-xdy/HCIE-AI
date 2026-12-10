@@ -1118,4 +1118,614 @@ kbd{background:var(--bg);border:1px solid var(--line);border-bottom-width:2px;bo
      },
      {
       "t": "line",
-      "s": "value_ = messa
+      "s": "value_ = message[\"value\"]",
+      "p": "mindformers/research/baichuan2/belle_preprocess.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "mkdir data",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python belle_preprocess.py --input_glob belle_chat_ramdon_10k.json --model_file Baichuan2-7B-Base/tokenizer.model --seq_length 4096  --output_file data/belle_chat_ramdon_10k_4096.mindrecord",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "332",
+   "chapter": 3,
+   "no": "3.3",
+   "agent": "term",
+   "title": "【双卡】微调代码调整",
+   "question": "3.3 【双卡】微调代码调整\n**3.3.1** 访问（路径），找到main_without_tokenizer.py,修改代码，能够满足模型迁移的操作效果。\n要求，截图main_without_tokenizer.py修改代码的部分，截图编号4.1.1\n\n**3.3.2** 访问（路径），请运行执行单卡微调【此处之所以写双卡，是因为要用第二张卡进行单卡运行】（考试时会提示conda activate env0）\n要求，是否需要修改命令，如果修改请截图编号4.2.1，没有修改请忽略\n要求，截图训练过程运行图片，截图编号4.2.2\n要求，运行过程中查看NPU占用情况，截图编号4.2.3\n\n**要交付**\n- 截图：1.代码修改补充   2.数据处理完成回显\n- 3.npu-smi info 显卡利用率 AI-CORE部分有数字\n- 文件：main_without_tokenizer.py文件",
+   "hint": "",
+   "solution": "步骤1 虚拟环境调整及路径跳转\n{{conda activate env0}}\n{{cd /home/ma-user/work/exam01/ChatGLM2-6B/ptuning}}\n\n步骤2 数据预处理操作\n运行指令【这一步考试时候不需要操作，联系时候需要操作】\nbash preprocess.sh\t【平时练习这个操作必须做，不做后面会报数据错误】\n\n步骤3 修改main_without_tokenizer.py代码\n{{vim main_without_tokenizer.py}}\n代码展示如下，标红代码为需要修改的代码\n```\n{{import torch}}\n{{import torch_npu}}\n{{from torch_npu.contrib import transfer_to_npu}}\n```\n步骤4 修改train.sh代码\n进入代码\n{{vim train.sh}}\n\n代码展示如下，标红代码为需要修改的代码\n```\nPRE_SEQ_LEN=128\nLR=2e-2\n{{NUM_GPUS=1}}\n{{source env_npu.sh}}\n{{--NPU_VISIBLE_DEVICES 1}}\n【单卡设备的话device（--NPU_VISIBLE_DEVICES）参数应该是0不是1，切换成双卡实验】\n```\n步骤5 运行并查看效果\n{{bash train.sh}}\n\n无需等待模型运行结束，如果需要查看NPU运行状态，可以再创建一个窗口，输入指令：\n{{npu-smi info}}\n使用 watch -n1 npu-smi info，可以一直看着结果，看到有利用率再截图。",
+   "answer": "```\nconda activate env0\ncd ChatGLM2-6B/ptuning/\n\nvim main_without_tokenizer.py\n\nimport torch\nimport torch_npu\nfrom torch_npu.contrib import transfer_to_npu\n\nvim train.sh\n\nNUM_GPUS=1\nsource env_npu.sh\n--NPU_VISIBLE_DEVICES 1\n\nbash train.sh\n\nwatch -n1 npu-smi info\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/ChatGLM2-6B/ptuning",
+    "env": "",
+    "needEnv": "env0",
+    "fs": {
+     "ChatGLM2-6B/ptuning/main_without_tokenizer.py": "",
+     "ChatGLM2-6B/ptuning/train.sh": "",
+     "ChatGLM2-6B/ptuning/env_npu.sh": "",
+     "ChatGLM2-6B/ptuning/preprocess.sh": "",
+     "ChatGLM2-6B/ptuning/AdvertiseGen/train.json": "(训练数据 10KB)",
+     "ChatGLM2-6B/ptuning/AdvertiseGen/dev.json": "(验证数据 9KB)",
+     "ChatGLM2-6B/model/README.md": "ChatGLM2-6B 模型目录（占位）"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env0",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/ChatGLM2-6B/ptuning",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim main_without_tokenizer.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "import torch",
+      "p": "ChatGLM2-6B/ptuning/main_without_tokenizer.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "import torch_npu",
+      "p": "ChatGLM2-6B/ptuning/main_without_tokenizer.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "from torch_npu.contrib import transfer_to_npu",
+      "p": "ChatGLM2-6B/ptuning/main_without_tokenizer.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim train.sh",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "NUM_GPUS=1",
+      "p": "train.sh",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "source env_npu.sh",
+      "p": "preprocess.sh",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "--NPU_VISIBLE_DEVICES 1",
+      "p": "train.sh",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "bash train.sh",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "431",
+   "chapter": 4,
+   "no": "4.3.1",
+   "agent": "term",
+   "title": "请根据提供的（地址），修改百川2大模型的convert_weight.py代码。",
+   "question": "4.3.1 请根据提供的（地址），修改百川2大模型的convert_weight.py代码。\n将代码修改部分进行截图，截图编号3.1.1\n截图代码运行部分截图，截图编号3.1.2\n\n**要交付**\n- 截图：1.代码修改补充   2.数据处理完成回显 3. 处理后的权重文件\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 修改环境和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindformers/research/baichuan2\t\t# exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 修改convert_weight.py代码\n输入指令，进入代码\n{{vim convert_weight.py}}\n代码展示如下，标红代码为需要修改的代码【考试的时候如下四行代码可能都有了】\n```\nprint(f'\\rprocessing parameter: {wq} {q_value.shape}\t', end='', flush=True)\n{{ckpt_list.append({'name': wq, 'data': pt2ms(q_value, dtype)})}}\nprint(f'\\rprocessing parameter: {wk} {k_value.shape}\t', end='', flush=True)\n{{ckpt_list.append({'name': wk, 'data': pt2ms(k_value, dtype)})}}\nprint(f'\\rprocessing parameter: {wv} {v_value.shape}\t', end='', flush=True)\n{{ckpt_list.append({'name': wv, 'data': pt2ms(v_value, dtype)})}}\nprint(f'\\rprocessing parameter: {name} {value.shape}\t', end='', flush=True)\n{{ckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})}}\n```\n步骤3 创建存储mindspore的文件夹\n输入指令\n{{mkdir Baichuan2-MS/}}\n查看文件夹\nls\n\n步骤4 效果运行\n输入指令如下：\n{{python convert_weight.py --torch_ckpt_path Baichuan2-7B-Base/ --mindspore_ckpt_path Baichuan2-MS/Baichuan2-7B-Base.ckpt_list}}\n\n【练习时会遇到的问题，考试没有】 若出现一下报错 运行export命令即可解决\nexport LD_PRELOAD=/home/ma-user/miniforge3/envs/env1/lib/python3.9/site-packages/torch/lib/../../torch.libs/libgomp-74ff64e9.so.1.0.0\n\nls -lh Baichuan2-MS/Baichuan2-7B-Base.ckpt_list",
+   "answer": "```\nconda activate env1\ncd mindformers/research/baichuan2/\nvim convert_weight.py\n\nckpt_list.append({'name': wq, 'data': pt2ms(q_value, dtype)})\nckpt_list.append({'name': wk, 'data': pt2ms(k_value, dtype)})\nckpt_list.append({'name': wv, 'data': pt2ms(v_value, dtype)})\nckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})\n\n\npython convert_weight.py --torch_ckpt_path Baichuan2-7B-Base/ --mindspore_ckpt_path Baichuan2-MS/Baichuan2-7B-Base.ckpt\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/baichuan2",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/baichuan2/convert_weight.py": "",
+     "mindformers/research/baichuan2/Baichuan2-7B-Base/pytorch_model.bin.index.json": "(分片索引 18KB)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Base/tokenizer.model": "(二进制文件，页面中省略内容)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Base/config.json": "{\"hidden_size\": 4096, \"num_hidden_layers\": 32}\n"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindformers/research/baichuan2",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim convert_weight.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "ckpt_list.append({'name': wq, 'data': pt2ms(q_value, dtype)})",
+      "p": "convert_weight.py",
+      "hint": "/v_value"
+     },
+     {
+      "t": "line",
+      "s": "ckpt_list.append({'name': wk, 'data': pt2ms(k_value, dtype)})",
+      "p": "convert_weight.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "ckpt_list.append({'name': wv, 'data': pt2ms(v_value, dtype)})",
+      "p": "convert_weight.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "ckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})",
+      "p": "convert_weight.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "export LD_PRELOAD=/home/ma-user/miniforge3/envs/env1/lib/python3.9/site-packages/torch/lib/../../torch.libs/libgomp-74ff64e9.so.1.0.0",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python convert_weight.py --torch_ckpt_path Baichuan2-7B-Base/ --mindspore_ckpt_path Baichuan2-MS/Baichuan2-7B-Base.ckpt",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "432",
+   "chapter": 4,
+   "no": "4.3.2",
+   "agent": "term",
+   "title": "请根据提供的（地址），修改书生·普语大模型的convert_weight.py代码。",
+   "question": "4.3.2 请根据提供的（地址），修改书生·普语大模型的convert_weight.py代码。\n将代码修改部分进行截图，截图编号3.2.1\n截图代码运行部分截图，截图编号3.2.2\n\n**要交付**\n- 截图：1.代码修改补充   2.数据处理完成回显 3. 处理后的权重文件\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 修改环境和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindformers/research/internlm\t\t# exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 修改convert_weight.py配置文件\n{{vi convert_weight.py}}\n代码展示如下，标红代码为需要修改的代码\n```\nprint(f'\\rprocessing parameter: {name} {value.shape}\t', end='', flush=True)\n{{ckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})}}\n```\n步骤3 创建存储mindspore的文件夹\n{{mkdir internlm-MS}}\n查看文件夹\nls\n\n步骤4 效果运行\n输入指令如下：\n{{python convert_weight.py --torch_ckpt_path internlm-7B/ --mindspore_ckpt_path internlm-MS/internlm-7B.ckpt}}",
+   "answer": "```\nconda activate env1\ncd mindformers/research/internlm/\nvim convert_weight.py\n\nckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})\n\nmkdir internlm-MS\npython convert_weight.py --torch_ckpt_path internlm-7B/ --mindspore_ckpt_path internlm-MS/internlm-7B.ckpt\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/internlm",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/internlm/convert_weight.py": "",
+     "mindformers/research/internlm/internlm-7B/pytorch_model.bin.index.json": "(分片索引 37KB)",
+     "mindformers/research/internlm/internlm-7B/tokenizer.model": "(二进制文件，页面中省略内容)"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindformers/research/internlm",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim convert_weight.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "ckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})",
+      "p": "convert_weight.py",
+      "hint": "/rprocessing"
+     },
+     {
+      "t": "cmd",
+      "s": "mkdir internlm-MS",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python convert_weight.py --torch_ckpt_path internlm-7B/ --mindspore_ckpt_path internlm-MS/internlm-7B.ckpt",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "441",
+   "chapter": 4,
+   "no": "4.4.1",
+   "agent": "term",
+   "title": "请根据提供的（地址），修改finetune_baichuan2_7b_lora.yaml配置和run_baichuan2.py代码。",
+   "question": "4.4.1 请根据提供的（地址），修改finetune_baichuan2_7b_lora.yaml配置和run_baichuan2.py代码。\n将配置文件修改部分截图，截图编号4.1.1\n将代码修改部分截图，截图编号4.1.2\n将代码运行效果进行截图，截图编号4.1.3\n将代码运行过程NPU运行情况截图，截图编号4.1.4\n\n**要交付**\n- 截图：1.代码修改补充   2.数据处理完成回显\n- 3.npu-smi info 显卡利用率 AI-CORE部分有数字\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 修改环境和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindformers/research/baichuan2/\t\t# exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 修改run_baichuan2.py代码\n输入指令，进入代码文件\n{{vim run_baichuan2.py}}\n代码展示如下，标红代码为需要修改的代码\n```\nif run_mode == 'train':\n\ttrainer = Trainer(args=config,\n\t\t\t\t\t\ttask=task,\n\t\t\t\t\t\ttrain_dataset=train_dataset\n\t{{trainer.train(train_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)}}\nelif run_mode == 'finetune':\n\ttrainer = Trainer(args=config,\n\t\t\t\t\t\ttask=task,\n\t\t\t\t\t\ttrain_dataset=train_dataset\n\t{{trainer.finetune(finetune_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)}}\nelif run_mode == 'eval':\n\ttrainer = Trainer(args=config,\n\t\t\t\t\t\ttask=task,\n\t\t\t\t\t\ttrain_dataset=train_dataset\n\t{{trainer.evaluate(eval_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt)}}\n```\n\n步骤3 修改finetune_baichuan2_7b_lora.yaml配置\n{{vim finetune_baichuan2_7b_lora.yaml}}\n修改脚本如下，标红部分需要修改\n```\ncontext：\n\tmax_call_depth: 10000\n\t{{max_device_memory: \"59GB\"\t\t# 设置每张计算卡最大内存}}\nprocessor：\n\treturn_tensors:ms\n\ttokenizer:\n\t\t{{vocab_file: \"Baichuan2-7B-Base/tokenizer.model\"\t\t# 设置模型tokenizer模型位置}}\n\t\tunk_token: '<unk >'\n```\n步骤4 代码运行，需要等待很久的时间\n输入指令，运行代码\n{{python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --use_parallel False --run_mode finetune --train_dataset data/belle_chat_ramdon_10K_4096.mindrecord --load_checkpoint Baichuan2-MS/Baichuan2-7B-Base.ckpt}}\n\n执行效果截图\n\n步骤5 记录运行NPU状态\n新建一个窗口，在窗口中使用命令\n{{npu-smi info 或 watch -n1 npu-smi info}}\n截图",
+   "answer": "```\nconda activate env1\ncd mindformers/research/baichuan2/\nvim run_baichuan2.py\n\ntrainer.train(train_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)\ntrainer.finetune(finetune_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)\ntrainer.evaluate(eval_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt)\n\nvim finetune_baichuan2_7b_lora.yaml\n\nmax_device_memory: \"59GB\"\n\nvocab_file: \"Baichuan2-7B-Base/tokenizer.model\"\n\npython run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --use_parallel False --run_mode finetune --train_dataset data/belle_chat_ramdon_10k_4096.mindrecord --load_checkpoint Baichuan2-MS/Baichuan2-7B-Base.ckpt\n\nwatch -n1 npu-smi info\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/baichuan2",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/baichuan2/run_baichuan2.py": "",
+     "mindformers/research/baichuan2/finetune_baichuan2_7b_lora.yaml": "",
+     "mindformers/research/baichuan2/data/belle_chat_ramdon_10k_4096.mindrecord": "(mindrecord 1.2G)",
+     "mindformers/research/baichuan2/Baichuan2-MS/Baichuan2-7B-Base.ckpt": "(13.5G ms 权重)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Base/tokenizer.model": "(二进制文件，页面中省略内容)"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindformers/research/baichuan2/",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_baichuan2.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "trainer.train(train_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)",
+      "p": "run_baichuan2.py",
+      "hint": "/run_mode"
+     },
+     {
+      "t": "line",
+      "s": "trainer.finetune(finetune_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)",
+      "p": "run_baichuan2.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "trainer.evaluate(eval_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt)",
+      "p": "run_baichuan2.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "max_device_memory: \"59GB\"",
+      "p": "finetune_baichuan2_7b_lora.yaml",
+      "hint": "/max_device"
+     },
+     {
+      "t": "line",
+      "s": "vocab_file: \"Baichuan2-7B-Base/tokenizer.model\"",
+      "p": "finetune_baichuan2_7b_lora.yaml",
+      "hint": "/unk_token 上一行输入"
+     },
+     {
+      "t": "cmd",
+      "s": "python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --use_parallel False --run_mode finetune --train_dataset data/belle_chat_ramdon_10k_4096.mindrecord --load_checkpoint Baichuan2-MS/Baichuan2-7B-Base.ckpt",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "442",
+   "chapter": 4,
+   "no": "4.4.2",
+   "agent": "term",
+   "title": "请根据提供的（地址），修改finetune_internlm_7b_lora.yaml配置和run_internlm.py代码。",
+   "question": "4.4.2 请根据提供的（地址），修改finetune_internlm_7b_lora.yaml配置和run_internlm.py代码。\n将配置文件修改部分截图，截图编号4.2.1\n将代码修改部分截图，截图编号4.2.2\n将代码运行效果进行截图，截图编号4.2.3\n将代码运行过程NPU运行情况截图，截图编号4.2.4\n\n**要交付**\n- 截图：1.代码修改补充   2.数据处理完成回显\n- 3.npu-smi info 显卡利用率 AI-CORE部分有数字\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 切换虚拟环境和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindformers/research/internlm \t# exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 修改finetune_internlm_7b_lora.yaml配置\n进入配置文件\n{{vim finetune_internlm_7b_lora.yaml}}\n修改脚本如下，标红部分需要修改\n```\ncontext：\n\tmax_call_depth: 10000\n\t{{max_device_memory: \"59GB\"\t\t设置每张计算卡最大内存}}\nprocessor：\n\treturn_tensors:ms\n\ttokenizer:\n\t\t{{vocab_file: \"internlm-7B/tokenizer.model\"\t\t设置本地tokenizer位置}}\n```\n步骤3 修改run_internlm.py代码。\n进入代码文件\n{{vim run_internlm.py}}\n修改代码如下，标红部分需要修改\n```\nelif run_mode == 'finetune':\n\ttrainer = Trainer(args=config,\n\t\t\t\t\t\ttask=task,\n\t\t\t\t\t\ttrain_dataset=train_dataset\n\t{{trainer.finetune(finetune_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)}}\n```\n步骤4 运行代码\n输入运行指令\n{{python run_internlm.py --config finetune_internlm_7b_lora.yaml --run_mode finetune --use_parallel False --load_checkpoint internlm-MS/internlm-7B.ckpt --train_dataset alpaca_processed/alpaca.mindrecord}}\n\n执行效果截图\n\n步骤5 NPU运行截图\n新建一个窗口，在窗口中使用命令\n{{npu-smi info 或 watch -n1 npu-smi info}}\n截图",
+   "answer": "```\nconda activate env1\ncd mindformers/research/internlm/\nvim finetune_internlm_7b_lora.yaml\n\nmax_device_memory: \"59GB\"\n\nvocab_file: 'internlm-7B/tokenizer.model'\n\n\n\nvim run_internlm.py\ntrainer.finetune(finetune_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)\n\npython run_internlm.py --config finetune_internlm_7b_lora.yaml --use_parallel False --run_mode finetune --train_dataset alpaca_processed/alpaca.mindrecord --load_checkpoint internlm-MS/internlm-7B.ckpt\n\nwatch -n1 npu-smi info\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/internlm",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/internlm/run_internlm.py": "",
+     "mindformers/research/internlm/finetune_internlm_7b_lora.yaml": "",
+     "mindformers/research/internlm/alpaca_processed/alpaca.mindrecord": "(mindrecord 800M)",
+     "mindformers/research/internlm/internlm-MS/internlm-7B.ckpt": "(13.5G ms 权重)",
+     "mindformers/research/internlm/internlm-7B/tokenizer.model": "(二进制文件，页面中省略内容)"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindformers/research/internlm",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim finetune_internlm_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "max_device_memory: \"59GB\"",
+      "p": "finetune_internlm_7b_lora.yaml",
+      "hint": "/max_device"
+     },
+     {
+      "t": "line",
+      "s": "vocab_file: \"internlm-7B/tokenizer.model\"",
+      "p": "finetune_internlm_7b_lora.yaml",
+      "hint": "/unk_token 上一行输入"
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_internlm.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "trainer.finetune(finetune_checkpoint=ckpt, auto_trans_ckpt=config.auto_trans_ckpt, resume_training=resume)",
+      "p": "run_internlm.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python run_internlm.py --config finetune_internlm_7b_lora.yaml --use_parallel False --run_mode finetune --train_dataset alpaca_processed/alpaca.mindrecord --load_checkpoint internlm-MS/internlm-7B.ckpt",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "443",
+   "chapter": 4,
+   "no": "4.4.3",
+   "agent": "term",
+   "title": "请根据提供的（地址），对百川大模型进行【双卡】微调，使用finetune_baichuan2_7b_lora.yaml。",
+   "question": "4.4.3 请根据提供的（地址），对百川大模型进行【双卡】微调，使用finetune_baichuan2_7b_lora.yaml。\n将配置文件修改部分截图，截图编号4.3.1\n将生成的策略文件日志使用ll命令进行截图4.3.2（output/strategy）\n运行transform_ckpt.py，将生成内容使用ll命令截图运行效果，截图编号4.3.3（output/checkpoint/rank_0和rank_1）\n正式启动微调后，将运行结果截图，将生成lora模型使用ll截图，使用npu-smi info查看运行效果，截图编号4.3.4\n\n**要交付**\n- 截图：1.代码修改补充   2.数据处理完成回显\n- 3.npu-smi info 显卡利用率 AI-CORE部分有数字\n- 4. output/strategy 中的内容\n- 5. output/checkpoint output/checkpoint_network中的内容\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 切换环境变量和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindformers/research/baichuan2 \t\t# exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 修改配置文件\n{{vim finetune_baichuan2_7b_lora.yaml}}\n修改脚本如下，标红部分需要修改\n```\nauto_trans_ckpt: False If true, auto transform load_checkpoint to load in distributed model\n{{only_save_strategy: True}}\nprocessor:\n\treturn_tensors:ms\n\ttokenizer:\n\t\t{{vocab_file: \"Baichuan2-7B-Base/tokenizer.model\"}}\nparallel_config:\n\t{{data_parallel: 2}}\ncontext:\n\tmax_call_depth: 10000\n\t{{max_device_memory: \"59GB\"}}\n```\n步骤3 运行生成策略\n输入指令，运行生成策略\n{{bash msrun_launcher.sh \"python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --run_mode finetune --use_parallel True --load_checkpoint Baichuan2-MS/ --train_dataset data/belle_chat_ramdon_10K_4096.mindrecord\" 2}}\n\n此操作属于离线操作，可以使用下面指令查看运行效果\n{{cat output/msrun_log/worker_0.log}}\n等待2-3分钟，可以查看到生成对应的模型文件\n{{ll output/checkpoint}}\n\n{{ll output/strategy/}}\n\n> 考试和练习时，双卡微调如果出错请先删除Output目录，一定要没有Output，再去看进程有没有关，没关的就kill一下（kill -9 <Process id>），再去确认参数改的是否正确，再重新运行。\n双卡出错时的排错万能公式：\n1. 检查output目前下的日志，看不懂可以直接把output目录删了\n2. 检查进程有没有关，npu-smi info下的进程\n3. 检查配置文件参数，和输入的转换数据和转化后的模型有没有错，有时是微调指令路径错了，也可能是虚拟环境没激活\n4. 都确定后重新开始微调\n\n步骤4 运行transform_ckpt.py\n修改模型路径，创建rank_0文件夹，并将模型放入\n{{mkdir Baichuan2-MS/rank_0}}\n{{mv Baichuan2-MS/Baichuan2-7B-Base.ckpt Baichuan2-MS/rank_0/}}\n确认是否将模型放入rank_0文件夹\n{{ls Baichuan2-MS/rank_0}}\n运行指令，生成权重文件\n{{python transform_ckpt.py --dst_ckpt_strategy output/strategy/ --src_ckpt_dir Baichuan2-MS/ --dst_ckpt_dir Baichuan2-MS-2NPU}}\n运行后，指令效果：\n使用命令ll，可以看到新生成的文件夹\n截图\n\n步骤5 再次修改配置文件\n{{vim finetune_baichuan2_7b_lora.yaml}}\n修改内部配置，红色部分需要调整\n```\nauto_trans_ckpt: False If true, auto transform load_checkpoint to load in distributed model\n{{only_save_strategy: False}}\n```\n步骤6 运行并行全参微调\n输入如下指令，开启模型微调\n{{bash msrun_launcher.sh \"python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --use_parallel True --run_mode finetune --load_checkpoint Baichuan2-MS-2NPU/ --train_dataset data/belle_chat_ramdon_10K_4096.mindrecord\" 2}}\n这一部分也是离线处理，需要通过指令查看效果\n{{cat output/log/rank_0/info.log}}\n\n使用{{npu-smi info}}或{{watch -n1 npu-smi info}}查看显卡运行效果}}\n\n{{ll output/checkpoint_network/rank_*}}",
+   "answer": "```\nconda activate env1\ncd mindformers/research/baichuan2/\nvim finetune_baichuan2_7b_lora.yaml\n\nonly_save_strategy:True\nvocab_file: \"Baichuan2-7B-Base/tokenizer.model\"\ndata_parallel:2\nmax_device_memory:\"59GB\"\n\nbash msrun_launcher.sh \"python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --use_parallel True --run_mode finetune --load_checkpoint Baichuan2-MS/ --train_dataset data/belle_chat_ramdon_10k_4096.mindrecord\" 2\n\ncat output/msrun_log/worker_0.log\nll output/checkpoint/\nll output/strategy/\n\nmkdir Baichuan2-MS/rank_0\nmv Baichuan2-MS/Baichuan2-7B-Base.ckpt Baichuan2-MS/rank_0/\nls Baichuan2-MS/\n\npython transform_ckpt.py --dst_ckpt_strategy output/strategy/ --src_ckpt_dir Baichuan2-MS/ --dst_ckpt_dir Baichuan2-MS-2NPU\n\n\nvim finetune_baichuan2_7b_lora.yaml\nonly_save_strategy: False\n\nbash msrun_launcher.sh \"python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --use_parallel True --run_mode finetune --load_checkpoint Baichuan2-MS-2NPU/ --train_dataset data/belle_chat_ramdon_10k_4096.mindrecord\" 2\ncat output/log/rank_0/info.log\n\nwatch -n1 npu-smi info\n\nll output/checkpoint_network/rank_*\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/baichuan2",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/baichuan2/finetune_baichuan2_7b_lora.yaml": "",
+     "mindformers/research/baichuan2/msrun_launcher.sh": "",
+     "mindformers/research/baichuan2/transform_ckpt.py": "",
+     "mindformers/research/baichuan2/data/belle_chat_ramdon_10k_4096.mindrecord": "(mindrecord 1.2G)",
+     "mindformers/research/baichuan2/Baichuan2-MS/Baichuan2-7B-Base.ckpt": "(13.5G ms 单卡权重)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Base/tokenizer.model": "(二进制文件，页面中省略内容)",
+     "mindformers/research/baichuan2/output/.keep": "训练输出目录（双卡出错可整个删除后重跑）"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindformers/research/baichuan2",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "only_save_strategy:True",
+      "p": "mindformers/research/baichuan2/finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "vocab_file: \"Baichuan2-7B-Base/tokenizer.model\"",
+      "p": "finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "data_parallel:2",
+      "p": "mindformers/research/baichuan2/finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "max_device_memory:\"59GB\"",
+      "p": "mindformers/research/baichuan2/finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "bash msrun_launcher.sh \"python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --run_mode finetune --use_parallel True --load_checkpoint Baichuan2-MS/ --train_dataset data/belle_chat_ramdon_10k_4096.mindrecord\" 2",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cat output/msrun_log/worker_0.log",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "ll output/checkpoint",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "ll output/strategy",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "mkdir Baichuan2-MS/rank_0",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "mv  Baichuan2-MS/Baichuan2-7B-Base.ckpt Baichuan2-MS/rank_0",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python transform_ckpt.py --dst_ckpt_strategy output/strategy/ --src_ckpt_dir Baichuan2-MS/ --dst_ckpt_dir Baichuan2-MS-2NPU",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "only_save_strategy:False",
+      "p": "mindformers/research/baichuan2/finetune_baichuan2_7b_lora.yaml",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "bash msrun_launcher.sh \"python run_baichuan2.py --config finetune_baichuan2_7b_lora.yaml --run_mode finetune --use_parallel True --load_checkpoint Baichuan2-MS-2NPU/ --train_dataset data/belle_chat_ramdon_10k_4096.mindrecord\" 2",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cat output/msrun_log/worker_0.log",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "watch -n1 npu-smi info",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "52",
+   "chapter": 5,
+   "no": "5.2",
+   "agent": "term",
+   "title": "大模型推理",
+   "question": "5.2 大模型推理\n跳转到（地址）上，跳转predict_baichuan2_7b.yaml，运行百川对话模型\n调整predict_baichuan2_7b.yaml配置参数，截图修改部分2.1\n运行后，输入“你是谁”，大模型执行效果后，截图2.2\n\n**要交付**\n- 截图：1.代码修改补充   2.模型运行回显\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 切换环境和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindformers/research/baichuan2 \t\t#exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 转换chat模型\n创建文件夹，用于存储chat转换后的模型\n{{mkdir Baichuan2-MS-Chat}}\n运行指令，转化模型\n{{python convert_weight.py --torch_ckpt_path Baichuan2-7B-Chat/ --Mindspore_ckpt_path Baichuan2-MB-Chat/Baichuan2-7B-Chat.ckpt}}\n运行指令后，效果如下\n\n步骤3 调整predict_baichuan2_7b.yaml配置参数\n使用指令，进入文件进行修改\n{{vim predict_baichuan2_7b.yaml}}\n修改参数如下，红色部分需要修改\n```\nprocessor:\n\treturn_tensors:ms\n\ttokenizer:\n\t\t{{vocab_file: \"Baichuan2-7B-Chat/tokenizer.model\"}}\n```\n{{步骤4 修改vim run_baichuan2_chat.py代码}}\noutputs = network.generate (input_ids,\n\t\t\t\t\t\t\t\t---)\n\n步骤5 运行代码，需要等待时间较长\n{{python run_baichuan2_chat.py --config predict_baichuan2_7b.yaml --load_checkpoint Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt}}\n运行效果：\n截图\n做完这个后直接做5.4 提示词问题 完成后不要ctrl+c   要新开一个界面然后kill掉进程 再去做第三题",
+   "answer": "```\nconda activate env1\ncd mindformers/research/baichuan2/\n\nmkdir Baichuan2-MS-Chat\n\npython convert_weight.py --torch_ckpt_path Baichuan2-7B-Chat/ --mindspore_ckpt_path Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt\n\nvim predict_baichuan2_7b.yaml\nvocab_file: \"Baichuan2-7B-Chat/tokenizer.model\"\n\nvim run_baichuan2_chat.py\n\noutputs = network.generate(input_ids,\n\npython run_baichuan2_chat.py --config predict_baichuan2_7b.yaml --load_checkpoint Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/baichuan2",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/baichuan2/predict_baichuan2_7b.yaml": "",
+     "mindformers/research/baichuan2/run_baichuan2_chat.py": "",
+     "mindformers/research/baichuan2/convert_weight.py": "# Copyright 2024 Huawei Technologies Co., Ltd\n#\n# Licensed under the Apache License, Version 2.0 (the \"License\");\n# you may not use this file except in compliance with the License.\n# You may obtain a copy of the License at\n#\n# http://www.apache.org/licenses/LICENSE-2.0\n#\n# Unless required by applicable law or agreed to in writing, software\n# distributed under the License is distributed on an \"AS IS\" BASIS,\n# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n# See the License for the specific language governing permissions and\n# limitations under the License.\n# ============================================================================\n\"\"\"\nConvert Baichuan weight.\nSupport huggingface format.\n\"\"\"\n\nimport os\nimport json\nimport argparse\n\nimport mindspore as ms\n\nfrom mindformers.utils.convert_utils import pt2ms\n\n\ndef read_json(path):\n    with open(path, \"r\") as f:\n        return json.load(f)\n\n\ndef name_replace(name: str):\n    \"\"\"replace hf param name to ms.\"\"\"\n    name = name.replace('embed_tokens.weight', 'tok_embeddings.embedding_weight')\n    name = name.replace('.self_attn.q_proj.', '.attention.wq.')\n    name = name.replace('.self_attn.k_proj.', '.attention.wk.')\n    name = name.replace('.self_attn.v_proj.', '.attention.wv.')\n    name = name.replace('.self_attn.o_proj.', '.attention.wo.')\n    name = name.replace('.mlp.gate_proj.', '.feed_forward.w1.')\n    name = name.replace('.mlp.down_proj.', '.feed_forward.w2.')\n    name = name.replace('.mlp.up_proj.', '.feed_forward.w3.')\n    name = name.replace('.input_layernorm.', '.attention_norm.')\n    name = name.replace('.post_attention_layernorm.', '.ffn_norm.')\n    name = name.replace('.norm.', '.norm_out.')\n    return name\n\n# pylint: disable=W0613\ndef convert_pt_to_ms(input_path, output_path, dtype=None, **kwargs):\n    \"\"\"convert baichuan hf weight to ms.\"\"\"\n    ckpt_dir = os.path.dirname(input_path) if not os.path.isdir(input_path) else input_path\n    print(f\"Trying to convert huggingface checkpoint in '{ckpt_dir}'.\", flush=True)\n    import torch\n    from transformers import AutoModelForCausalLM\n\n    try:\n        model_hf = AutoModelForCausalLM.from_pretrained(ckpt_dir, trust_remote_code=True)\n        args_hf = read_json(os.path.join(ckpt_dir, \"config.json\"))\n    # pylint: disable=W0703\n    except Exception as e:\n        print(f\"Error {e}.\", flush=True)\n        return False\n\n    dim = args_hf[\"hidden_size\"]\n\n    ckpt_list = []\n    for name, value in model_hf.state_dict().items():\n        name = name_replace(name)\n        if 'W_pack' in name:\n            values = torch.split(value, dim)\n            wq = name.replace('.self_attn.W_pack', '.attention.wq')  # '.self_attn.q_proj.', '.attention.wq.'\n            q_value = values[0]\n            wk = name.replace('.self_attn.W_pack', '.attention.wk')\n            k_value = values[1]\n            wv = name.replace('.self_attn.W_pack', '.attention.wv')\n            v_value = values[2]\n            ckpt_list.append({'name': wq, 'data': pt2ms(q_value, dtype)})\n            print(f'\\rprocessing parameter: {wq} {q_value.shape}     ', end='', flush=True)\n            ckpt_list.append({'name': wk, 'data': pt2ms(k_value, dtype)})\n            print(f'\\rprocessing parameter: {wk} {k_value.shape}     ', end='', flush=True)\n            ckpt_list.append({'name': wv, 'data': pt2ms(v_value, dtype)})\n            print(f'\\rprocessing parameter: {wv} {v_value.shape}     ', end='', flush=True)\n            continue\n        if name == 'norm.weight':\n            name = 'norm_out.weight'\n        if name[:7] == 'layers.':\n            name = name[7:]\n        ckpt_list.append({'name': name, 'data': pt2ms(value, dtype)})\n        print(f'\\rprocessing parameter: {name} {value.shape}     ', end='', flush=True)\n\n    ms.save_checkpoint(ckpt_list, output_path)\n    print(f\"\\rConvert baichuan checkpoint finished, the mindspore checkpoint is saved in '{output_path}'.\",\n          flush=True)\n    return True\n\n\nif __name__ == \"__main__\":\n    parser = argparse.ArgumentParser()\n    parser.add_argument('--torch_ckpt_path', default='./hf.bin')\n    parser.add_argument('--mindspore_ckpt_path', default='transform.ckpt')\n    args = parser.parse_args()\n    convert_pt_to_ms(input_path=args.torch_ckpt_path, output_path=args.mindspore_ckpt_path)\n",
+     "mindformers/research/baichuan2/Baichuan2-7B-Chat/pytorch_model.bin.index.json": "(分片索引)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Chat/tokenizer.model": "(二进制文件，页面中省略内容)",
+     "mindformers/research/baichuan2/Baichuan2-MS/.keep": "Base 转换结果目录"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindformers/research/baichuan2",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "mkdir Baichuan2-MS-Chat",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python convert_weight.py --torch_ckpt_path Baichuan2-7B-Chat/ --mindspore_ckpt_path Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim predict_baichuan2_7b.yaml",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "vocab_file: \"Baichuan2-7B-Chat/tokenizer.model\"",
+      "p": "predict_baichuan2_7b.yaml",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_baichuan2_chat.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "outputs = network.generate",
+      "p": "mindformers/research/baichuan2/run_baichuan2_chat.py",
+      "hint": "/output"
+     },
+     {
+      "t": "cmd",
+      "s": "python run_baichuan2_chat.py --config predict_baichuan2_7b.yaml --load_checkpoint Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "531",
+   "chapter": 5,
+   "no": "5.3.1",
+   "agent": "term",
+   "title": "请补全run_baichuan2_generate.py中缺失代码",
+   "question": "5.3.1 请补全run_baichuan2_generate.py中缺失代码\n展示补全run_baichuan2_generate.py代码，截图3.1.1\n运行效果截图3.1.1.1\n\n**要交付**\n- 截图：1.代码修改补充   2.模型运行回显\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 修改代码predict_baichuan2_7b.yaml\n{{vim predict_baichuan2_7b.yaml}}\n修改参数如下，红色部分需要修改\n```\nseed:0\noutput_dir: './output'\t\tpath to save checkpoint/strategy\n{{load_checkpoint: 'Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt'}}\n```\n步骤2 修改代码run_baichuan2_generate.py\n{{vim run_baichuan2_generate.py}}\n修改部分用红色展示\n```\ninput_ids = tokenizer(inputs, max_length=64, padding=\"max_length\")[\"input_ids\"]\noutputs = {{network.generate}}(input_ids,\n\t\t\t\t\t\t\t\t---)\n```\n步骤3 运行效果截图\n{{python run_baichuan2_generate
