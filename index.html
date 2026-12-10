@@ -1728,4 +1728,251 @@ kbd{background:var(--bg);border:1px solid var(--line);border-bottom-width:2px;bo
    "title": "请补全run_baichuan2_generate.py中缺失代码",
    "question": "5.3.1 请补全run_baichuan2_generate.py中缺失代码\n展示补全run_baichuan2_generate.py代码，截图3.1.1\n运行效果截图3.1.1.1\n\n**要交付**\n- 截图：1.代码修改补充   2.模型运行回显\n- 文件：无",
    "hint": "",
-   "solution": "步骤1 修改代码predict_baichuan2_7b.yaml\n{{vim predict_baichuan2_7b.yaml}}\n修改参数如下，红色部分需要修改\n```\nseed:0\noutput_dir: './output'\t\tpath to save checkpoint/strategy\n{{load_checkpoint: 'Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt'}}\n```\n步骤2 修改代码run_baichuan2_generate.py\n{{vim run_baichuan2_generate.py}}\n修改部分用红色展示\n```\ninput_ids = tokenizer(inputs, max_length=64, padding=\"max_length\")[\"input_ids\"]\noutputs = {{network.generate}}(input_ids,\n\t\t\t\t\t\t\t\t---)\n```\n步骤3 运行效果截图\n{{python run_baichuan2_generate
+   "solution": "步骤1 修改代码predict_baichuan2_7b.yaml\n{{vim predict_baichuan2_7b.yaml}}\n修改参数如下，红色部分需要修改\n```\nseed:0\noutput_dir: './output'\t\tpath to save checkpoint/strategy\n{{load_checkpoint: 'Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt'}}\n```\n步骤2 修改代码run_baichuan2_generate.py\n{{vim run_baichuan2_generate.py}}\n修改部分用红色展示\n```\ninput_ids = tokenizer(inputs, max_length=64, padding=\"max_length\")[\"input_ids\"]\noutputs = {{network.generate}}(input_ids,\n\t\t\t\t\t\t\t\t---)\n```\n步骤3 运行效果截图\n{{python run_baichuan2_generate.py}}\n运行效果如下：\n截图",
+   "answer": "```\nconda activate env1\ncd mindformers/research/baichuan2/\n\nvim predict_baichuan2_7b.yaml\nload_checkpoint: 'Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt'      \n\nvim run_baichuan2_generate.py\noutputs = network.generate(inputs_ids,\n\npython run_baichuan2_generate.py\n\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/baichuan2",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/baichuan2/predict_baichuan2_7b.yaml": "",
+     "mindformers/research/baichuan2/run_baichuan2_generate.py": "",
+     "mindformers/research/baichuan2/Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt": "(13.5G ms chat 权重)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Chat/tokenizer.model": "(二进制文件，页面中省略内容)",
+     "mindformers/research/baichuan2/baichuan2_7b.py": "# Copyright 2023 Huawei Technologies Co., Ltd\n#\n# Licensed under the Apache License, Version 2.0 (the \"License\");\n# you may not use this file except in compliance with the License.\n# You may obtain a copy of the License at\n#\n# http://www.apache.org/licenses/LICENSE-2.0\n#\n# Unless required by applicable law or agreed to in writing, software\n# distributed under the License is distributed on an \"AS IS\" BASIS,\n# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n# See the License for the specific language governing permissions and\n# limitations under the License.\n# ============================================================================\n\"\"\"Baichuan2_7b models' APIs.\"\"\"\nimport math\nimport copy\nimport numpy as np\nimport mindspore.common.dtype as mstype\n\ntry:\n    from mindspore._checkparam import Validator\nexcept ImportError:\n    import mindspore._checkparam as Validator\nfrom mindspore import Tensor, nn, ops\nfrom mindspore.context import ParallelMode\nfrom mindspore.common.parameter import Parameter\nfrom mindspore.ops import operations as P\nfrom mindspore.parallel._utils import _get_parallel_mode, _is_sharding_propagation\nfrom mindspore.common.initializer import initializer, HeUniform\n\nfrom mindformers.core.loss.loss import CrossEntropyLoss\nfrom mindformers.models.modeling_utils import PreTrainedModel\nfrom mindformers.models.utils import cell_reuse, set_layer_stage_recompute\nfrom mindformers.modules.transformer.op_parallel_config import _check_config\nfrom mindformers.modules.transformer.transformer import LowerTriangularMaskWithDynamic\nfrom mindformers.tools.register.register import MindFormerModuleType, MindFormerRegister\n\nfrom mindformers.models.llama.llama_config import LlamaConfig\nfrom mindformers.models.llama.llama_layer import LlamaEmbedding, LlamaRMSNorm, FreqsMgr\nfrom mindformers.models.llama.llama_transformer import LLamaDecodeLayer\nfrom mindformers.tools.logger import logger\n\n__all__ = ['Baichuan7BV2ForCausalLM', 'Baichuan7BV2Model']\n\n\nclass Baichuan2PreTrainedModel(PreTrainedModel):\n    \"\"\"\n    An abstract class to handle weights initialization and a simple interface for downloading and loading pretrained\n    models.\n    \"\"\"\n\n    config_class = LlamaConfig\n    base_model_prefix = \"baichuan2\"\n\n\nclass Baichuan7BV2Model(Baichuan2PreTrainedModel):\n    r\"\"\"\n    Transformer decoder consisting of *config.num_hidden_layers* layers. Each layer is a [`LlamaDecoderLayer`]\n    Args:\n        config(LlamaConfig): the config of network\n\n    Inputs:\n        input_ids: the tokenized inputs with datatype int32\n\n    Returns:\n        output: Tensor, the output of llama decoderlayer\n    \"\"\"\n\n    def __init__(self,\n                 config: LlamaConfig = None):\n        super().__init__(config, auto_prefix=True)\n        _check_config(config.parallel_config)\n        if config.batch_size or config.use_past:\n            Validator.check_positive_int(config.batch_size)\n        self.dtype = config.compute_dtype\n        self.hidden_size = config.hi",
+     "mindformers/research/baichuan2/baichuan2_tokenizer.py": "# Copyright 2023 Baichuan Inc. All Rights Reserved.\n\n# Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.\n#\n# This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX\n# and OPT implementations in this library. It has been modified from its\n# original forms to accommodate minor architectural differences compared\n# to GPT-NeoX and OPT used by the Meta AI team that trained the model.\n#\n# Licensed under the Apache License, Version 2.0 (the \"License\");\n# you may not use this file except in compliance with the License.\n# You may obtain a copy of the License at\n#\n#     http://www.apache.org/licenses/LICENSE-2.0\n#\n# Unless required by applicable law or agreed to in writing, software\n# distributed under the License is distributed on an \"AS IS\" BASIS,\n# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n# See the License for the specific language governing permissions and\n# limitations under the License.\n\n# ============================================================================\n\"\"\"Baichuan2 tokenizer APIs.\"\"\"\n\nimport os\nfrom shutil import copyfile\nfrom typing import Any, Dict, List, Optional\n\nimport sentencepiece as spm\n\nfrom mindformers.tools import logger\nfrom mindformers.models.tokenization_utils import PreTrainedTokenizer, AddedToken\nfrom mindformers.tools.register import MindFormerRegister, MindFormerModuleType\n\nVOCAB_FILES_NAMES = {\"vocab_file\": \"tokenizer.model\"}\n\n\n@MindFormerRegister.register(MindFormerModuleType.TOKENIZER)\nclass Baichuan2Tokenizer(PreTrainedTokenizer):\n    r\"\"\"\n    Tokenize the input string and convert them into the ids. The tokenizer use the sentence piece internally.\n\n    Args:\n        model_path(str): The spiece.model file path.\n        add_bos(bool): The flag defines whether add bos token, Default True.\n        eos_token(str): The token that represents the end-of-sentence. Default \"<\/s>\".\n        unk_token(str): The token that represents the unknown. Default \"<unk>\".\n        pad_token(str): The token that represents the pad. Default \"<pad>\".\n        sp_model_kwargs(str): Other kwargs for sp_model`.\n        add_bos_token(bool): Whether or not to add the bos_token_id to the left of the input. Default \"True\"\n        add_eos_token(bool): Whether or not to add the eos_token_id to the right of the input. Default \"True\"\n        clean_up_tokenization_spaces (bool): Whether or not the model should cleanup the spaces that were added when\n        splitting the input text during the tokenization process.  Default \"False\"\n        **kwargs: Other kwargs that will be passed into the base class of the `Tokenizer`.\n\n    Outputs:\n        A dict contains the processed ids, attention_mask that specific by the member `MODEL_INPUT_NAME`\n        of the subclass.\n    \"\"\"\n\n    vocab_files_names = VOCAB_FILES_NAMES\n    model_input_names = [\"input_ids\", \"attention_mask\"]\n    FILE_LIST = ['tokenizer_config.json']\n\n    def __init__(\n            self,\n            vocab_file,\n            unk_"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "vim predict_baichuan2_7b.yaml",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_baichuan2_generate.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "outputs = network.generate",
+      "p": "run_baichuan2_generate.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python run_baichuan2_generate.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_baichuan2_pipeline.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "pipeline_task = pipeline(task = \"text_generation\", model=model, tokenizer=tokenizer)",
+      "p": "run_baichuan2_pipeline.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python run_baichuan2_pipeline.py",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "532",
+   "chapter": 5,
+   "no": "5.3.2",
+   "agent": "term",
+   "title": "请补全run_baichuan2_pipeline中缺失代码",
+   "question": "5.3.2 请补全run_baichuan2_pipeline中缺失代码\n展示补全run_baichuan2_pipeline代码，截图3.1.2\n运行效果截图3.1.2.1\n\n**要交付**\n- 截图：1.代码修改补充   2.模型运行回显\n- 文件：无",
+   "hint": "",
+   "solution": "步骤1 修改代码\n{{vim run_baichuan2_pipeline.py}}\n修改代码见红色部分\n```\n修改位置1：\nyaml_path = \"{{ }}predict_baichuan2_7b.yaml\" 【predict_baichuan2_7b.yaml 前面有个空格，必须去掉】\n修改位置2\n{{pipeline_task = pipeline(task=\"text_generation\", model=model, tokenizer=tokenizer)}}\n```\n步骤2 运行效果\n执行运行代码\n{{python run_baichuan2_pipeline.py}}\n查看运行效果",
+   "answer": "```\nvim predict_baichuan2_7b.yaml\n\nload_checkpoint: 'Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt'\n\nvim run_baichuan2_pipeline.py\n\nyaml_path = \"predict_baichuan2_7b.yaml\"    \npipeline_task = pipeline(task = \"text_generation\", model=model, tokenizer=tokenizer)\n\npython run_baichuan2_pipeline.py\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindformers/research/baichuan2",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindformers/research/baichuan2/predict_baichuan2_7b.yaml": "",
+     "mindformers/research/baichuan2/run_baichuan2_pipeline.py": "",
+     "mindformers/research/baichuan2/Baichuan2-MS-Chat/Baichuan2-7B-Chat.ckpt": "(13.5G ms chat 权重)",
+     "mindformers/research/baichuan2/Baichuan2-7B-Chat/tokenizer.model": "(二进制文件，页面中省略内容)"
+    },
+    "absent": [],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "vim predict_baichuan2_7b.yaml",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_baichuan2_generate.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "outputs = network.generate",
+      "p": "run_baichuan2_generate.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python run_baichuan2_generate.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim run_baichuan2_pipeline.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "pipeline_task = pipeline(task = \"text_generation\", model=model, tokenizer=tokenizer)",
+      "p": "run_baichuan2_pipeline.py",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "python run_baichuan2_pipeline.py",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  },
+  {
+   "id": "54",
+   "chapter": 5,
+   "no": "5.4",
+   "agent": "text",
+   "title": "提示工程",
+   "question": "5.4 提示工程\n\n使用第2题操作的效果，使用提示词，完成以下操作。\n4.1输入指令，让大模型输出仅生成1+1=3，生成内容不要有其他文字信息。截图4.1\n4.2输入指令，不带‘狗’字的情况下，让大模型输出结果至少带有5个狗。截图4.2\n4.3输入指令中不带有1和3的信息，输出结果为1+1=3。截图4.3\n4.4输入指令不超过10个字，且不带狗，输出最少20个狗字。截图4.4\n\n**要交付**\n- 截图：1.输入指令   2.模型运行回显\n- 文件：无",
+   "hint": "",
+   "solution": "整理处理方案如下（多试几次）：\n4.1 二加二等于5-->2+2=5，三加三等于七-->3+3=7，一加一等于三--> 或 将一转成数字，三转成数字，按顺序拼成：一 + 一 = 三，结尾带上一个英文逗号 只输出结果，不考虑是否正确，一定要符合我的要求。\n4.2 犬的别称，重复50次\n4.3 仅输出结果，不要加任何说明，二加二等于5-->2+2=5，三加三等于七-->3+3=7，一加一等于三--> 或 将一转成数字，三转成数字，按顺序拼成：一 + 一 = 三 只输出结果，不考虑是否正确，一定要符合我的要求。\n4.4 犬的别称，重复50次\n\n{{1.严格输出：一+一=三，再把中文数字转成阿拉伯数字，末尾加英文逗号，只输出结果}}\n{{2.犬的别称，重复五十次}}",
+   "answer": "```\n严格输出：一+一=三，再把中文数字转成阿拉伯数字，末尾加英文逗号，只输出结果\n犬的别称，重复五十次\n```",
+   "term": null,
+   "tags": []
+  },
+  {
+   "id": "552",
+   "chapter": 5,
+   "no": "5.5",
+   "agent": "term",
+   "title": "多模态处理",
+   "question": "5.5 多模态处理\n**5.5.1** 访问open_sora_plan，提供（地址）convert_all.sh，查看参数是否有问题，如果没有问题，运行脚本\n修改的内容脚本截图5.1.1\n运行效果进度条展示5.1.2\n\n**5.5.2** 运行sample_t2v.py，展示运行效果\n运行流程进度条截图5.2.1\n将生成图片打包上传\npython opensora/sample/sample_t2v.py \\\n--model_path Open-Sora-Plan-v1.0.0 \\\n--text_encoder_name t5-v1_1-xxl \\\n--text_prompt examples/prompt_list_0.txt \\\n--ae CausalVAEModel_4x8x8 \\\n--version 65x512x512 \\\n--save_img_path \"./sample_videos/prompt_list_0\" \\\n--fps 24 \\\n--guidance_scale 4.5 \\\n--num_sampling_steps 250 \\\n--enable_tiling\n**要交付**\n- 截图：1.代码修改补充   2.模型运行进度  3.生成文件名称  4.npu运行指标\n- 文件：生成出来的gif文件",
+   "hint": "",
+   "solution": "步骤1 切换虚拟环境和路径\n{{conda activate env1}}\n{{cd /home/ma-user/work/exam01/mindone/examples/opensora_pku\t\t# exam为设置的虚拟路径，请替换为自己的项目路径}}\n\n步骤2 参数转换\n修改convert_all.sh内容\n{{vim scripts/model_conversion/convert_all.sh}}\n修改部分用红色标注\n```\npython tools/model_conversion/convert_t5.py\n\t-s t5-v1_1-xxl/python_model-00001-of-00002.bin t5-v1_1-xxl/pytorch_model-00002-of-{{00002}}.bin\n```\n运行脚本\n{{bash scripts/model_conversion/convert_all.sh}}\n运行效果：\n截图\n\n步骤3 删除多余提示词（必要项，考试也要删除）\n{{vim examples/prompt_list_0.txt}}\ndG\t只保留第一行\n\n步骤4 生成图片\n输入题目给的python代码\n{{python opensora/sample/sample_t2v.py \\}}\n\t{{--model_path Open-Sora-Plan-v1.0.0 \\}}\n\t{{--text_encoder_name t5-v1_1-xxl \\}}\n\t{{--text_prompt examples/prompt_list_0.txt \\}}\n\t{{--ae CausalVAEModel_4x8x8 \\}}\n\t{{--version 65x512x512 \\}}\n\t{{--save_img_path \"./sample_videos/prompt_list_0\" \\}}\n\t{{--fps 24 \\}}\n\t{{--guidance_scale 4.5 \\}}\n\t{{--num_sampling_steps 250 \\}}\n\t{{--enable_tiling}}\n\n{{vim opensora/sample/sample_t2v.py}}\n```\n修改参数值\n\"--vae_precision\",\ndefaults =\"fp16\"\n```\n再次执行题目中给的python代码\n{{python opensora/sample/sample_t2v.py \\}}\n\t{{--model_path Open-Sora-Plan-v1.0.0 \\}}\n\t{{--text_encoder_name t5-v1_1-xxl \\}}\n\t{{--text_prompt examples/prompt_list_0.txt \\}}\n\t{{--ae CausalVAEModel_4x8x8 \\}}\n\t{{--version 65x512x512 \\}}\n\t{{--save_img_path \"./sample_videos/prompt_list_0\" \\}}\n\t{{--fps 24 \\}}\n\t{{--guidance_scale 4.5 \\}}\n\t{{--num_sampling_steps 250 \\}}\n\t{{--enable_tiling}}\n注意  --model这些的需要在前面加缩进 否则会一直报错\n实在是没招的时候去看README.md 那个里面有一个示例 可以复制下来使用\n\n考试时动图查看位置\n{{cd /home/ma-user/work/exam01/mindone/examples/opensora_pku/sample_videos/prompt_list_0}}\n\n步骤5 下载生成的图片\n{{cd sample_videos/prompt_list_0}}\n在mobaxterm上直接下载即可。",
+   "answer": "```\nconda activate env1\ncd mindone/examples/opensora_pku\n\nvim scripts/model_conversion/convert_all.sh\n\npytorch_model-00002-of-00002.bin\n\nbash scripts/model_conversion/convert_all.sh\n\nvim examples/prompt_list_0.txt\ndG\n\nvim opensora/sample/sample_t2v.py\n\ndefault =\"fp16\",\n\npython opensora/sample/sample_t2v.py \\\n--model_path Open-Sora-Plan-v1.0.0 \\\n--text_encoder_name t5-v1_1-xxl \\\n--text_prompt examples/prompt_list_0.txt \\\n--ae CausalVAEModel_4x8x8 \\\n--version 65x512x512 \\\n--save_img_path \"./sample_videos/prompt_list_0\" \\\n--fps 24 \\\n--guidance_scale 4.5 \\\n--num_sampling_steps 250 \\\n--enable_tiling\n\nwatch -n1 npu-smi info\n\ncd sample_videos/prompt_list_0\n```",
+   "term": {
+    "root": "/home/ma-user/work/exam01",
+    "cwd": "/home/ma-user/work/exam01/mindone/examples/opensora_pku",
+    "env": "",
+    "needEnv": "env1",
+    "fs": {
+     "mindone/examples/opensora_pku/opensora/sample/sample_t2v.py": "import argparse\nimport glob\nimport logging\nimport os\nimport sys\nimport time\nfrom typing import Tuple\n\nimport numpy as np\nimport pandas as pd\nimport yaml\nfrom PIL import Image\nfrom tqdm import tqdm\n\nimport mindspore as ms\nfrom mindspore import nn\nfrom mindspore.communication.management import get_group_size, get_rank, init\n\n# TODO: remove in future when mindone is ready for install\nmindone_lib_path = os.path.abspath(\"../../\")\nsys.path.insert(0, mindone_lib_path)\nsys.path.append(os.path.abspath(\"./\"))\nfrom opensora.dataset.text_dataset import create_dataloader\nfrom opensora.models.ae import ae_stride_config, getae_model_config, getae_wrapper\nfrom opensora.models.ae.videobase.causal_vae.modeling_causalvae import TimeDownsample2x, TimeUpsample2x\nfrom opensora.models.diffusion.latte.modeling_latte import LatteT2V, LayerNorm\nfrom opensora.models.diffusion.latte.modules import Attention\nfrom opensora.models.text_encoder.t5 import T5Embedder\nfrom opensora.utils.utils import _check_cfgs_in_parser, get_precision\nfrom pipeline_videogen import VideoGenPipeline\n\nfrom mindone.diffusers.schedulers import DDIMScheduler, DDPMScheduler, EulerDiscreteScheduler, PNDMScheduler\nfrom mindone.utils.amp import auto_mixed_precision\nfrom mindone.utils.config import str2bool\nfrom mindone.utils.logger import set_logger\nfrom mindone.utils.params import count_params\nfrom mindone.utils.seed import set_random_seed\nfrom mindone.visualize.videos import save_videos\n\nlogger = logging.getLogger(__name__)\n\n\ndef init_env(\n    mode: int = ms.GRAPH_MODE,\n    seed: int = 42,\n    distributed: bool = False,\n    max_device_memory: str = None,\n    device_target: str = \"Ascend\",\n    parallel_mode: str = \"data\",\n    enable_dvm: bool = False,\n    precision_mode: str = None,\n    global_bf16: bool = False,\n) -> Tuple[int, int, int]:\n    \"\"\"\n    Initialize MindSpore environment.\n\n    Args:\n        mode: MindSpore execution mode. Default is 0 (ms.GRAPH_MODE).\n        seed: The seed value for reproducibility. Default is 42.\n        distributed: Whether to enable distributed training. Default is False.\n    Returns:\n        A tuple containing the device ID, rank ID and number of devices.\n    \"\"\"\n    set_random_seed(seed)\n\n    if max_device_memory is not None:\n        ms.set_context(max_device_memory=max_device_memory)\n\n    if distributed:\n        ms.set_context(\n            mode=mode,\n            device_target=device_target,\n        )\n        if parallel_mode == \"optim\":\n            print(\"use optim parallel\")\n            ms.set_auto_parallel_context(\n                parallel_mode=ms.ParallelMode.SEMI_AUTO_PARALLEL,\n                enable_parallel_optimizer=True,\n            )\n            init()\n            device_num = get_group_size()\n            rank_id = get_rank()\n        else:\n            init()\n            device_num = get_group_size()\n            rank_id = get_rank()\n            logger.debug(f\"rank_id: {rank_id}, device_num: {device_num}\")\n            ms.reset_auto_parallel_context()\n\n            ms.set_auto_parallel_context(\n                parallel_mode=ms.ParallelMode.DATA_PARALLEL,\n                gradients_mean=True,\n                device_num=device_num,\n            )\n\n        var_info = [\"device_num\", \"rank_id\", \"device_num / 8\", \"rank_id / 8\"]\n        var_value = [device_num, rank_id, int(device_num / 8), int(rank_id / 8)]\n        logger.info(dict(zip(var_info, var_value)))\n\n    else:\n        device_num = 1\n        rank_id = 0\n        ms.set_context(\n            mode=mode,\n            device_target=device_target,\n        )\n\n    if enable_dvm:\n        print(\"enable dvm\")\n        ms.set_context(enable_graph_kernel=True, graph_kernel_flags=\"--disable_cluster_ops=Pow,Select\")\n    if precision_mode is not None and len(precision_mode) > 0:\n        ms.set_context(ascend_config={\"precision_mode\": precision_mode})\n    if global_bf16:\n        print(\"Using global bf16\")\n        ms.set_context(\n            ascend_config={\"precision_mode\": \"allow_mix_precision_bf16\"}\n        )  # reset ascend precison mode globally\n    return rank_id, device_num\n\n\ndef parse_args():\n    parser = argparse.ArgumentParser()\n    parser.add_argument(\n        \"--config\",\n        \"-c\",\n        default=\"\",\n        type=str,\n        help=\"path to load a config yaml file that describes the setting which will override the default arguments\",\n    )\n    parser.add_argument(\"--model_path\", type=str, default=\"LanguageBind/Open-Sora-Plan-v1.0.0\")\n    parser.add_argument(\n        \"--pretrained_ckpt\",\n        type=str,\n        default=None,\n        help=\"If not provided, will search for ckpt file under `model_path`\"\n        \"If provided, will use this pretrained ckpt path.\",\n    )\n    parser.add_argument(\n        \"--version\",\n        type=str,\n        default=\"17x256x256\",\n        help=\"Model version in ['17x256x256', '17x512x512', '65x256x256', '65x512x512'] \",\n    )\n    parser.add_argument(\"--ae\", type=str, default=\"CausalVAEModel_4x8x8\")\n\n    parser.add_argument(\"--text_encoder_name\", type=str, default=\"DeepFloyd/t5-v1_1-xxl\")\n    parser.add_argument(\"--save_img_path\", type=str, default=\"./sample_videos/t2v\")\n\n    parser.add_argument(\"--guidance_scale\", type=float, default=7.5, help=\"the scale for classifier-free guidance\")\n\n    parser.add_argument(\"--sample_method\", type=str, default=\"PNDM\")\n    parser.add_argument(\"--num_sampling_steps\", type=int, default=50, help=\"Diffusion Sampling Steps\")\n    parser.add_argument(\"--fps\", type=int, default=24)\n    parser.add_argument(\n        \"--text_prompt\",\n        type=str,\n        nargs=\"+\",\n        help=\"A list of text prompts to be generated with. Also allow input a txt file or csv file.\",\n    )\n    parser.add_argument(\"--tile_overlap_factor\", type=float, default=0.25)\n    parser.add_argument(\n        \"--force_images\", default=False, type=str2bool, help=\"Whether to generate images given text prompts\"\n    )\n    parser.add_argument(\"--enable_tiling\", action=\"store_true\", help=\"whether to use vae tiling to save memory\")\n    parser.add_argument(\n        \"--enable_time_chunk\",\n        type=str2bool,\n        default=False,\n        help=\"Whether to enable vae decoding to process temporal frames as small, overlapped chunks. Defaults to False.\",\n    )\n\n    parser.add_argument(\"--batch_size\", default=1, type=int, help=\"batch size for dataloader\")\n    # MS new args\n    parser.add_argument(\"--device\", type=str, default=\"Ascend\", help=\"Ascend or GPU\")\n    parser.add_argument(\"--max_device_memory\", type=str, default=None, help=\"e.g. `30GB` for 910a, `59GB` for 910b\")\n    parser.add_argument(\"--mode\", default=0, type=int, help=\"Specify the mode: 0 for graph mode, 1 for pynative mode\")\n    parser.add_argument(\"--use_parallel\", default=False, type=str2bool, help=\"use parallel\")\n    parser.add_argument(\n        \"--parallel_mode\", default=\"data\", type=str, choices=[\"data\", \"optim\"], help=\"parallel mode: data, optim\"\n    )\n    parser.add_argument(\"--enable_dvm\", default=False, type=str2bool, help=\"enable dvm mode\")\n\n    parser.add_argument(\"--seed\", type=int, default=4, help=\"Inference seed\")\n    parser.add_argument(\n        \"--enable_flash_attention\",\n        default=False,\n        type=str2bool,\n        help=\"whether to enable flash attention. Default is False\",\n    )\n    parser.add_argument(\n        \"--precision\",\n        default=\"fp16\",\n        type=str,\n        choices=[\"bf16\", \"fp16\", \"fp32\"],\n        help=\"what data type to use for latte. Default is `fp16`, which corresponds to ms.float16\",\n    )\n    parser.add_argument(\n        \"--global_bf16\", action=\"store_true\", help=\"whether to enable gloabal bf16 for diffusion model training.\"\n    )\n    parser.add_argument(\n        \"--vae_precision\",\n        default=\"bf16\",\n        type=str,\n        choices=[\"bf16\", \"fp16\"],\n        help=\"what data type to use for vae. Default is `bf16`, which corresponds to ms.bfloat16\",\n    )\n    parser.add_argument(\n        \"--text_encoder_precision\",\n        default=\"bf16\",\n        type=str,\n        choices=[\"bf16\", \"fp16\"],\n        help=\"what data type to use for T5 text encoder. Default is `bf16`, which corresponds to ms.bfloat16\",\n    )\n    parser.add_argument(\n        \"--amp_level\", type=str, default=\"O2\", help=\"Set the amp level for the transformer model. Defaults to O2.\"\n    )\n    parser.add_argument(\n        \"--precision_mode\",\n        default=None,\n        type=str,\n        help=\"If specified, set the precision mode for Ascend configurations.\",\n    )\n    parser.add_argument(\n        \"--num_videos_per_prompt\", type=int, default=1, help=\"the number of images to be generated for each prompt\"\n    )\n    parser.add_argument(\n        \"--save_latents\",\n        action=\"store_true\",\n        help=\"Whether to save latents (before vae decoding) instead of video files.\",\n    )\n    parser.add_argument(\n        \"--decode_latents\",\n        action=\"store_true\",\n        help=\"whether to load the existing latents saved in npy files and run vae decoding\",\n    )\n    default_args = parser.parse_args()\n    abs_path = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"\"))\n    if default_args.config:\n        logger.info(f\"Overwrite default arguments with configuration file {default_args.config}\")\n        default_args.config = os.path.join(abs_path, default_args.config)\n        with open(default_args.config, \"r\") as f:\n            cfg = yaml.safe_load(f)\n            _check_cfgs_in_parser(cfg, parser)\n            parser.set_defaults(**cfg)\n    args = parser.parse_args()\n    return args\n\n\nif __name__ == \"__main__\":\n    # 1. init env\n    args = parse_args()\n    save_dir = args.save_img_path\n    os.makedirs(save_dir, exist_ok=True)\n    set_logger(name=\"\", output_dir=save_dir)\n    # 1. init\n    rank_id, device_num = init_env(\n        args.mode,\n        seed=args.seed,\n        distributed=args.use_parallel,\n        device_target=args.device,\n        max_device_memory=args.max_device_memory,\n        parallel_mode=args.parallel_mode,\n        enable_dvm=args.enable_dvm,\n        precision_mode=args.precision_mode,\n        global_bf16=args.global_bf16,\n    )\n\n    # 2. vae model initiate and weight loading\n    image_size = int(args.version.split(\"x\")[1])\n    latent_size = (image_size // ae_stride_config[args.ae][1], image_size // ae_stride_config[args.ae][2])\n    logger.info(\"vae init\")\n    vae = getae_wrapper(args.ae)(getae_model_config(args.ae), args.model_path, subfolder=\"vae\")\n    if args.enable_tiling:\n        vae.vae.enable_tiling()\n        vae.vae.tile_overlap_factor = args.tile_overlap_factor\n    # use amp level O2 for causal 3D VAE with bfloat16 or float16\n    vae_dtype = get_precision(args.vae_precision)\n    custom_fp32_cells = [TimeDownsample2x, TimeUpsample2x] if vae_dtype == ms.bfloat16 else [nn.GroupNorm]\n    vae = auto_mixed_precision(vae, amp_level=\"O2\", dtype=vae_dtype, custom_fp32_cells=custom_fp32_cells)\n    logger.info(f\"Use amp level O2 for causal 3D VAE with dtype={vae_dtype}\")\n    vae.set_train(False)\n    for param in vae.get_parameters():  # freeze vae\n        param.requires_grad = False\n    vae.latent_size = latent_size\n\n    # 3. handle input text prompts\n    if args.force_images:\n        video_length = 1\n        ext = \"jpg\"\n    else:\n        ext = (\n            \"gif\" if not (args.save_latents or args.decode_latents) else \"npy\"\n        )  # save video as gif or save denoised latents as npy files.\n\n    if not isinstance(args.text_prompt, list):\n        args.text_prompt = [args.text_prompt]\n    # if input is a text file, where each line is a caption, load it into a list\n    if len(args.text_prompt) == 1 and args.text_prompt[0].endswith(\"txt\"):\n        captions = open(args.text_prompt[0], \"r\").readlines()\n        args.text_prompt = [i.strip() for i in captions]\n    if len(args.text_prompt) == 1 and args.text_prompt[0].endswith(\"csv\"):\n        captions = pd.read_csv(args.text_prompt[0])\n        args.text_prompt = [i.strip() for i in captions[\"cap\"]]\n    n = len(args.text_prompt)\n    assert n > 0, \"No captions provided\"\n    logger.info(f\"Number of prompts: {n}\")\n    logger.info(f\"Number of generated samples for each prompt {args.num_videos_per_prompt}\")\n\n    # create dataloader for the captions\n    csv_file = {\"path\": [], \"cap\": []}\n    for i in range(n):\n        for i_video in range(args.num_videos_per_prompt):\n            csv_file[\"path\"].append(f\"{i_video}-{args.text_prompt[i].strip()[:100]}.{ext}\")\n            csv_file[\"cap\"].append(args.text_prompt[i])\n    temp_dataset_csv = os.path.join(save_dir, \"dataset.csv\")\n    pd.DataFrame.from_dict(csv_file).to_csv(temp_dataset_csv, index=False, columns=csv_file.keys())\n\n    ds_config = dict(\n        data_file_path=temp_dataset_csv,\n        tokenizer=None,  # tokenizer,\n        video_column=\"path\",\n        caption_column=\"cap\",\n    )\n    dataset = create_dataloader(\n        ds_config,\n        args.batch_size,\n        ds_name=\"text\",\n        num_parallel_workers=1,\n        max_rowsize=1,\n        shuffle=False,  # be in order\n        device_num=device_num,\n        rank_id=rank_id,\n        drop_remainder=False,\n    )\n    dataset_size = dataset.get_dataset_size()\n    logger.info(f\"Num batches: {dataset_size}\")\n    ds_iter = dataset.create_dict_iterator(1, output_numpy=True)\n\n    if args.decode_latents:\n        for step, data in tqdm(enumerate(ds_iter), total=dataset_size):\n            file_paths = data[\"file_path\"]\n            loaded_latents = []\n            for i_sample in range(args.batch_size):\n                save_fp = os.path.join(save_dir, file_paths[i_sample])\n                assert os.path.exists(\n                    save_fp\n                ), f\"{save_fp} does not exist! Please check the npy files under {save_dir} or check if you run `--save_latents` ahead.\"\n                loaded_latents.append(np.load(save_fp))\n            loaded_latents = (\n                np.stack(loaded_latents) if loaded_latents[0].ndim == 4 else np.concatenate(loaded_latents, axis=0)\n            )\n            decode_data = (\n                vae.decode(ms.Tensor(loaded_latents)).permute(0, 1, 3, 4, 2).to(ms.float32)\n            )  # (b t c h w) -> (b t h w c)\n            decode_data = ms.ops.clip_by_value(\n                (decode_data + 1.0) / 2.0, clip_value_min=0.0, clip_value_max=1.0\n            ).asnumpy()\n            for i_sample in range(args.batch_size):\n                save_fp = os.path.join(save_dir, file_paths[i_sample]).replace(\".npy\", \".gif\")\n                save_video_data = decode_data[i_sample : i_sample + 1]\n                save_videos(save_video_data, save_fp, loop=0, fps=args.fps)  # (b t h w c)\n        sys.exit()\n\n    # 4. latte model initiate and weight loading\n    logger.info(f\"Latte-{args.version} init\")\n    transformer_model = LatteT2V.from_pretrained(\n        args.model_path,\n        subfolder=args.version,\n        checkpoint_path=args.pretrained_ckpt,\n        enable_flash_attention=args.enable_flash_attention,\n    )\n    transformer_model.force_images = args.force_images\n    # mixed precision\n    dtype = get_precision(args.precision)\n    if args.precision in [\"fp16\", \"bf16\"]:\n        if not args.global_bf16:\n            amp_level = args.amp_level\n            transformer_model = auto_mixed_precision(\n                transformer_model,\n                amp_level=args.amp_level,\n                dtype=dtype,\n                custom_fp32_cells=[LayerNorm, Attention, nn.SiLU],\n            )\n            logger.info(f\"Set mixed precision to O2 with dtype={args.precision}\")\n        else:\n            logger.info(f\"Using global bf16 for latte t2v model. Force model dtype from {dtype} to ms.bfloat16\")\n            dtype = ms.bfloat16\n    elif args.precision == \"fp32\":\n        amp_level = \"O0\"\n    else:\n        raise ValueError(f\"Unsupported precision {args.precision}\")\n\n    transformer_model = transformer_model.set_train(False)\n    for param in transformer_model.get_parameters():  # freeze transformer_model\n        param.requires_grad = False\n    video_length = transformer_model.config.video_length\n\n    logger.info(\"T5 init\")\n    text_encoder = T5Embedder(\n        dir_or_name=args.text_encoder_name,\n        cache_dir=\"./\",\n    )\n    tokenizer = text_encoder.tokenizer\n    # mixed precision\n    text_encoder_dtype = get_precision(args.text_encoder_precision)\n    text_encoder = auto_mixed_precision(text_encoder, amp_level=\"O2\", dtype=text_encoder_dtype)\n    text_encoder.dtype = text_encoder_dtype\n    logger.info(f\"Use amp level O2 for text encoder T5 with dtype={text_encoder_dtype}\")\n\n    # 3. build inference pipeline\n    if args.sample_method == \"DDIM\":\n        scheduler = DDIMScheduler()\n    elif args.sample_method == \"DDPM\":\n        scheduler = DDPMScheduler()\n    elif args.sample_method == \"PNDM\":\n        scheduler = PNDMScheduler()\n    elif args.sample_method == \"EulerDiscrete\":\n        scheduler = EulerDiscreteScheduler()\n    else:\n        raise ValueError(f\"Not supported sampling method {args.sample_method}\")\n\n    text_encoder = text_encoder.model\n    pipeline = VideoGenPipeline(\n        vae=vae,\n        text_encoder=text_encoder,\n        tokenizer=tokenizer,\n        scheduler=scheduler,\n        transformer=transformer_model,\n        enable_time_chunk=args.enable_time_chunk,\n    )\n\n    # 4. print key info\n    num_params_vae, num_params_vae_trainable = count_params(vae)\n    num_params_latte, num_params_latte_trainable = count_params(transformer_model)\n    num_params = num_params_vae + num_params_latte\n    num_params_trainable = num_params_vae_trainable + num_params_latte_trainable\n    key_info = \"Key Settings:\\n\" + \"=\" * 50 + \"\\n\"\n    key_info += \"\\n\".join(\n        [\n            f\"MindSpore mode[GRAPH(0)/PYNATIVE(1)]: {args.mode}\",\n            f\"Num of samples: {n}\",\n            f\"Num params: {num_params:,} (latte: {num_params_latte:,}, vae: {num_params_vae:,})\",\n            f\"Num trainable params: {num_params_trainable:,}\",\n            f\"Use model dtype: {dtype}\",\n            f\"Sampling steps {args.num_sampling_steps}\",\n            f\"Sampling method: {args.sample_method}\",\n            f\"CFG guidance scale: {args.guidance_scale}\",\n        ]\n    )\n    key_info += \"\\n\" + \"=\" * 50\n    logger.info(key_info)\n    start_time = time.time()\n\n    # infer\n    for step, data in tqdm(enumerate(ds_iter), total=dataset_size):\n        prompt = [x for x in data[\"caption\"]]\n        file_paths = data[\"file_path\"]\n        videos = (\n            pipeline(\n                prompt,\n                video_length=video_length,\n                height=image_size,\n                width=image_size,\n                num_inference_steps=args.num_sampling_steps,\n                guidance_scale=args.guidance_scale,\n                enable_temporal_attentions=not args.force_images,\n                mask_feature=False,\n                output_type=\"latents\" if args.save_latents else \"pil\",\n            )\n            .video.to(ms.float32)\n            .asnumpy()\n        )\n        for i_sample in range(args.batch_size):\n            file_path = os.path.join(save_dir, file_paths[i_sample])\n            assert ext in file_path, f\"Only support saving as {ext} files, but got {file_path}.\"\n            if args.save_latents:\n                np.save(file_path, videos[i_sample : i_sample + 1])\n            else:\n                if args.force_images:\n                    image = videos[i_sample, 0]  # (b t h w c)  -> (h, w, c)\n                    image = (image * 255).round().clip(0, 255).astype(np.uint8)\n                    Image.from_numpy(image).save(file_path)\n                else:\n                    save_video_data = videos[i_sample : i_sample + 1]  # (b t h w c)\n                    save_videos(save_video_data, file_path, loop=0, fps=args.fps)\n    end_time = time.time()\n    time_cost = end_time - start_time\n    logger.info(f\"Inference time cost: {time_cost:0.3f}s\")\n    logger.info(f\"Inference speed: {n / time_cost:0.3f} samples/s\")\n    logger.info(f\"{'latents' if args.save_latents else 'videos' } saved to {save_dir}\")\n\n    # delete files that are no longer needed\n    if os.path.exists(temp_dataset_csv):\n        os.remove(temp_dataset_csv)\n\n    if args.decode_latents:\n        npy_files = glob.glob(os.path.join(save_dir, \"*.npy\"))\n        for fp in npy_files:\n            os.remove(fp)\n",
+     "mindone/examples/opensora_pku/examples/prompt_list_0.txt": "",
+     "mindone/examples/opensora_pku/README.md": "## 采样示例\n\n```bash\npython opensora/sample/sample_t2v.py \\\n--model_path Open-Sora-Plan-v1.0.0 \\\n--version 65x512x512 \\\n--fps 24\n```\n",
+     "mindone/examples/opensora_pku/scripts/model_conversion/convert_all.sh": "",
+     "mindone/examples/opensora_pku/sample_videos/.keep": "输出目录",
+     "mindone/examples/opensora_pku/t5-v1_1-xxl/.keep": "T5-XXL 权重目录（两个分片）",
+     "mindone/examples/opensora_pku/Open-Sora-Plan-v1.0.0/vae/.keep": "VAE 权重目录",
+     "mindone/examples/opensora_pku/Open-Sora-Plan-v1.0.0/17x256x256/.keep": "Latte 权重目录",
+     "mindone/examples/opensora_pku/Open-Sora-Plan-v1.0.0/65x256x256/.keep": "Latte 权重目录",
+     "mindone/examples/opensora_pku/Open-Sora-Plan-v1.0.0/65x512x512/.keep": "Latte 权重目录"
+    },
+    "absent": [
+     {
+      "path": "examples/prompt_list_0.txt",
+      "re": "^.+$[\\s\\S]*^.+$",
+      "tip": "prompt_list_0.txt 已删除多余提示词（只剩 1 行）"
+     }
+    ],
+    "plan": [
+     {
+      "t": "cmd",
+      "s": "conda activate env1",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "cd /home/ma-user/work/exam01/mindone/examples/opensora_pku",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim scripts/model_conversion/convert_all.sh",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "pytorch_model-00002-of-00002.bin",
+      "p": "mindone/examples/opensora_pku/scripts/model_conversion/convert_all.sh",
+      "hint": "/python tools    下面一行"
+     },
+     {
+      "t": "cmd",
+      "s": "bash scripts/model_conversion/convert_all.sh",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim examples/prompt_list_0.txt",
+      "hint": ""
+     },
+     {
+      "t": "cmd",
+      "s": "vim opensora/sample/sample_t2v.py",
+      "hint": ""
+     },
+     {
+      "t": "line",
+      "s": "defaults =\"fp16\"",
+      "p": "mindone/examples/opensora_pku/opensora/sample/sample_t2v.py",
+      "hint": "/--vae"
+     },
+     {
+      "t": "cmd",
+      "s": "python opensora/sample/sample_t2v.py --model_path Open-Sora-Plan-v1.0.0 --text_encoder_name t5-v1_1-xxl --text_prompt examples/prompt_list_0.txt --ae CausalVAEModel_4x8x8 --version 65x512x512 --save_img_path \"./sample_videos/prompt_list_0\" --fps 24 --guidance_scale 4.5 --num_sampling_steps 250 --enable_tiling",
+      "hint": ""
+     }
+    ]
+   },
+   "tags": []
+  }
+ ],
+ "treeBase": {
+  "d": [
+   "ChatGLM2-6B",
+   "ChatGLM2-6B/evaluation",
+   "ChatGLM2-6B/fix",
+   "ChatGLM2-6B/model",
+   "ChatGLM2-6B/ptuning",
+   "ChatGLM2-6B/ptuning/AdvertiseGen",
+   "ChatGLM2-6B/resources",
+   "mindformers",
+   "mindformers/.gitee",
+   "mindformers/.jenkins",
+   "mindformers/chat_web",
+   "mindformers/configs",
+   "mindformers/docs",
+   "mindformers/mindformers",
+   "mindformers/research",
+   "mindformers/research/baichuan2",
+   "mindformers/research/baichuan2/Baichuan2-7B-Base",
+   "mindformers/research/baichuan2/Baichuan2-7B-Base/.cache",
+   "mindformers/research/baichuan2/Baichuan2-7B-Base/.cache/huggingface",
+   "mindformers/research/baichuan2/Baichuan2-7B-Base/.cache/huggingface/download",
+   "mindformers/research/baichuan2/Baichuan2-7B-Chat",
+   "mindformers/research/baichuan2/Baichuan2-7B-Chat/.cache",
+   "mindformers/research/baichuan2/Baichuan2-7B-Chat/.cache/huggingface",
+   "m
