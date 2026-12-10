@@ -3323,4 +3323,1003 @@ function exitPreview(){
   document.getElementById('pvbar').classList.remove('show');
   syncRefs();
   cur = 0; ED.idx = 0;
-  buildNav(); refreshStats(); goPractic
+  buildNav(); refreshStats(); goPractice(0);
+  renderDwList(); fillDrawerForm();
+  paintSync();
+  toast('已退出预览');
+}
+
+/* 设置弹窗 */
+function closeMask(id){ document.getElementById(id).classList.remove('show'); }
+function openCfg(){
+  document.getElementById('ghOwner').value = gh.owner;
+  document.getElementById('ghRepo').value = gh.repo;
+  document.getElementById('ghBranch').value = gh.branch;
+  document.getElementById('ghPath').value = gh.path;
+  if(document.getElementById('ghProxy')) document.getElementById('ghProxy').value = gh.proxy || '';
+  document.getElementById('ghToken').value = gh.token;
+  document.getElementById('cfgMask').classList.add('show');
+}
+async function ghTestCfg(){
+  const o = document.getElementById('ghOwner').value.trim();
+  const r = document.getElementById('ghRepo').value.trim();
+  const st = document.getElementById('cfgStatus');
+  if(!o || !r){ st.textContent = '⚠ 先填 owner 和 repo'; return; }
+  const btn = document.getElementById('btnCfgTest');
+  btn.disabled = true; btn.textContent = '检测中…';
+  st.textContent = '正在连接 api.github.com …';
+  const saved = { owner: gh.owner, repo: gh.repo, token: gh.token };
+  gh.owner = o; gh.repo = r; gh.token = document.getElementById('ghToken').value.trim();
+  try{
+    const info = await ghFetch(GH_API + '/repos/' + o + '/' + r);
+    document.getElementById('ghBranch').value = info.default_branch || 'main';
+    st.innerHTML = '✓ 连接成功 · 默认分支 <b>' + esc(info.default_branch || 'main') + '</b> · '
+      + (info.private ? '⚠ 仓库是私有，GitHub Pages 需公开仓库' : '公开仓库 ✓')
+      + '<br>接下来填 token → 保存 → 点「上传」即可首次同步。';
+  }catch(e){
+    st.innerHTML = '✗ 检测失败：' + esc(e.message);
+  }finally{
+    gh.owner = saved.owner; gh.repo = saved.repo; gh.token = saved.token;
+    btn.disabled = false; btn.textContent = '检测仓库';
+  }
+}
+
+/* ================= 题库编辑器（抽屉） ================= */
+/* ================= 多题库管理 ================= */
+function paintBanks(){
+  const sel = document.getElementById('bankSel');
+  if(sel){
+    sel.innerHTML = BANKS.map(function(b){
+      return '<option value="' + esc(b.id) + '">' + esc(b.name) + '（' + b.items.length + ' 题）</option>';
+    }).join('');
+    sel.value = activeBank;
+  }
+  const c = document.getElementById('bankCnt');
+  if(c) c.textContent = '共 ' + BANKS.length + ' 个 · 当前 ' + DATA.length + ' 题';
+}
+
+function refreshAllViews(){
+  const empty = !DATA.length;
+  const tip = document.getElementById('emptyTip');
+  const card = document.getElementById('card');
+  if(tip) tip.style.display = empty ? 'block' : 'none';
+  if(card) card.style.display = empty ? 'none' : '';
+  if(empty){
+    const nav = document.getElementById('navbar');
+    if(nav) nav.innerHTML = '<span class="srs" style="padding:6px 10px">当前题库还没有题目</span>';
+    refreshStats();
+    renderDwList(); fillDrawerForm();
+    return;
+  }
+  buildNav(); refreshStats();
+  if(view === 'practice') renderCard(); else renderList();
+  renderDwList(); fillDrawerForm();
+}
+
+function switchBank(id){
+  if(!bankById(id) || id === activeBank) return;
+  activeBank = id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank();
+  toast('已切换到「' + curBank().name + '」');
+}
+
+function bankAdd(name){
+  const b = newBank(name, {}, []);
+  BANKS.push(b);
+  activeBank = b.id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank(true);
+  return b;
+}
+
+function bankRename(){
+  const b = curBank();
+  if(!b) return;
+  const name = prompt('重命名题库', b.name);
+  if(name === null) return;
+  const t = name.trim();
+  if(!t) return;
+  b.name = t;
+  saveBank(true);
+  paintBanks();
+  toast('已重命名为「' + t + '」');
+}
+
+function bankDel(){
+  const b = curBank();
+  if(!b) return;
+  if(BANKS.length <= 1){ toast('✗ 至少要保留一个题库'); return; }
+  if(!confirm('删除题库「' + b.name + '」（' + b.items.length + ' 道题）？\n该题库的练习记录也会一并清除，此操作不可撤销。')) return;
+  const pre = b.id + '|';
+  Object.keys(state.rec).forEach(function(k){ if(k.indexOf(pre) === 0) delete state.rec[k]; });
+  if(state.draft) Object.keys(state.draft).forEach(function(k){ if(k.indexOf(pre) === 0) delete state.draft[k]; });
+  save();
+  BANKS = BANKS.filter(function(x){ return x.id !== b.id; });
+  activeBank = BANKS[0].id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank(true);
+  toast('已删除题库「' + b.name + '」');
+}
+
+/* ================= 批量导入 ================= */
+/* 按记录切分表格文本：支持双引号包裹、引号内换行 / 分隔符、"" 转义（Excel 导出即此格式） */
+function parseTable(text, sep){
+  const rows = [];
+  let row = [], cur = '', q = false;
+  for(let i = 0; i < text.length; i++){
+    const ch = text[i];
+    if(q){
+      if(ch === '"'){
+        if(text[i + 1] === '"'){ cur += '"'; i++; }
+        else q = false;
+      } else cur += ch;
+    } else if(ch === '"'){ q = true; }
+    else if(ch === sep){ row.push(cur); cur = ''; }
+    else if(ch === '\n'){ row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  row.push(cur);
+  if(row.length > 1 || String(row[0]).trim()) rows.push(row);
+  return rows;
+}
+
+/* 单元格里用字面 \n 表示换行 */
+function unescNl(s){
+  return String(s == null ? '' : s).replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+}
+
+function chapterIdOf(rawv, chapters){
+  const t = String(rawv == null ? '' : rawv).trim();
+  if(!t) return null;
+  if(/^\d+$/.test(t)) return Number(t);
+  for(const k in chapters){ if(chapters[k] === t) return Number(k); }
+  const m = t.match(/第\s*(\d+)\s*章/);
+  if(m) return Number(m[1]);
+  return -1;                       // -1 = 需要新建章节
+}
+
+const BULK_HEAD = {
+  no: ['题号', '序号', '编号', 'no', 'id', 'number'],
+  ch: ['章节', '章', 'chapter', 'ch'],
+  q:  ['题目', '题干', '问题', 'question', 'title', 'stem'],
+  a:  ['答案', '解答', 'answer', 'ans']
+};
+
+function parseBulk(text){
+  const raw = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
+  if(!raw) throw new Error('内容为空');
+  /* --- JSON --- */
+  if(raw.charAt(0) === '[' || raw.charAt(0) === '{'){
+    let o;
+    try{ o = JSON.parse(raw); }catch(e){ throw new Error('JSON 解析失败：' + e.message); }
+    const arr = Array.isArray(o) ? o : (o.items || o.data || []);
+    if(!Array.isArray(arr) || !arr.length) throw new Error('JSON 里没有题目数组');
+    const items = arr.map(function(it){
+      return {
+        no: String(it.no != null ? it.no : (it.id != null ? it.id : '')).trim(),
+        chapterRaw: String(it.chapter == null ? '' : it.chapter).trim(),
+        question: unescNl(it.question || it.q || it.title || it.stem || ''),
+        answer: unescNl(it.answer || it.a || it.ans || '')
+      };
+    });
+    return { items: items, chapters: (Array.isArray(o) ? {} : (o.chapters || {})) };
+  }
+  /* --- 表格文本 --- */
+  let sep = '\t';
+  if(raw.indexOf('\t') < 0){
+    if(raw.indexOf(',') >= 0) sep = ',';
+    else if(raw.indexOf('|') >= 0) sep = '|';
+  }
+  let rows = parseTable(raw, sep);
+  /* 丢掉注释行（首格以 # 开头）和全空行 */
+  rows = rows.filter(function(r){
+    const first = String(r[0] == null ? '' : r[0]).trim();
+    if(first.charAt(0) === '#') return false;
+    return r.some(function(x){ return String(x).trim(); });
+  });
+  if(!rows.length) throw new Error('没有有效数据行');
+
+  /* 表头识别：首行每个非空单元格都必须是已知列名，才算表头（避免把数据行当表头） */
+  let map = null;
+  const h0 = rows[0].map(function(c){ return String(c).trim().toLowerCase(); });
+  const allHead = BULK_HEAD.no.concat(BULK_HEAD.ch, BULK_HEAD.q, BULK_HEAD.a);
+  const nonEmpty = h0.filter(function(h){ return !!h; });
+  const hits = h0.filter(function(h){ return allHead.indexOf(h) >= 0; });
+  if(hits.length >= 2 && hits.length === nonEmpty.length){
+    map = {};
+    h0.forEach(function(h, i){
+      if(BULK_HEAD.no.indexOf(h) >= 0) map.no = i;
+      else if(BULK_HEAD.ch.indexOf(h) >= 0) map.ch = i;
+      else if(BULK_HEAD.q.indexOf(h) >= 0) map.q = i;
+      else if(BULK_HEAD.a.indexOf(h) >= 0) map.a = i;
+    });
+    rows = rows.slice(1);
+  }
+
+  const out = [];
+  rows.forEach(function(cols){
+    const c = cols.map(function(x){ return String(x).trim(); });
+    if(!c.length) return;
+    const blank = c.every(function(x){ return !x; });
+    if(blank) return;
+    let no = '', ch = '', q = '', a = '';
+    if(map){
+      no = (map.no != null && c[map.no]) ? c[map.no] : '';
+      ch = (map.ch != null && c[map.ch]) ? c[map.ch] : '';
+      q  = (map.q  != null && c[map.q])  ? c[map.q]  : '';
+      a  = (map.a  != null && c[map.a])  ? c[map.a]  : '';
+      if(!q && !a) return;
+    } else if(c.length >= 4){
+      no = c[0]; ch = c[1]; q = c[2]; a = c.slice(3).join(' ');
+    } else if(c.length === 3){
+      no = c[0]; q = c[1]; a = c[2];
+    } else if(c.length === 2){
+      q = c[0]; a = c[1];
+    } else return;
+    out.push({ no: no, chapterRaw: ch, question: unescNl(q), answer: unescNl(a) });
+  });
+  if(!out.length) throw new Error('没有解析出题目，检查分隔符 / 列数是否正确');
+  return { items: out, chapters: {} };
+}
+
+function renderBulkPreview(parsed){
+  const box = document.getElementById('bulkPrev');
+  const nEl = document.getElementById('bulkN');
+  if(!box) return;
+  if(!parsed){
+    try{ parsed = parseBulk(document.getElementById('bulkText').value); }
+    catch(e){
+      box.innerHTML = '<span class="err">✗ ' + esc(e.message) + '</span>';
+      if(nEl) nEl.textContent = '解析失败';
+      return;
+    }
+  }
+  if(nEl) nEl.textContent = '解析出 ' + parsed.items.length + ' 题';
+  const head = parsed.items.slice(0, 5).map(function(it, i){
+    const q = it.question || '';
+    return (i + 1) + '. [' + esc(it.chapterRaw || '自动章节') + '] ' +
+           esc(it.no ? it.no + ' ' : '') + esc(q.slice(0, 58)) + (q.length > 58 ? '…' : '');
+  }).join('\n');
+  box.innerHTML = '<b>共 ' + parsed.items.length + ' 题</b>（下方预览前 5 条）\n' + head;
+}
+
+function doBulkImport(){
+  const ta = document.getElementById('bulkText');
+  let parsed;
+  try{ parsed = parseBulk(ta.value); }
+  catch(e){ toast('✗ ' + e.message); return; }
+  const bank = bankById(document.getElementById('bulkTarget').value);
+  if(!bank){ toast('✗ 目标题库不存在'); return; }
+  const append = document.getElementById('bulkAppend').checked;
+  if(!append && bank.items.length){
+    if(!confirm('将【替换】题库「' + bank.name + '」现有的 ' + bank.items.length + ' 道题，确定？')) return;
+    bank.items = [];
+  }
+  if(parsed.chapters) Object.assign(bank.chapters, parsed.chapters);
+
+  const keys = Object.keys(bank.chapters).map(Number).filter(function(n){ return !isNaN(n); });
+  let nextCh = keys.length ? Math.max.apply(null, keys) : 0;
+  let maxId = bank.items.reduce(function(m, it){ return Math.max(m, Number(it.id) || 0); }, 0);
+  let added = 0, newCh = 0;
+
+  parsed.items.forEach(function(it){
+    const q = String(it.question || '').trim();
+    if(!q) return;
+    let cid = chapterIdOf(it.chapterRaw, bank.chapters);
+    if(cid === null){
+      const last = bank.items[bank.items.length - 1];
+      cid = (last && Number(last.chapter)) ? Number(last.chapter) : (keys.length ? keys[0] : 1);
+    } else if(cid === -1){
+      do { nextCh++; } while(bank.chapters[nextCh]);
+      cid = nextCh;
+      bank.chapters[cid] = String(it.chapterRaw).trim();
+      newCh++;
+    }
+    if(!bank.chapters[cid]) bank.chapters[cid] = '第' + cid + '章';
+
+    let no = String(it.no || '').trim();
+    if(!no){
+      const cnt = bank.items.filter(function(x){ return Number(x.chapter) === cid; }).length + 1;
+      no = cid + '.' + cnt;
+    } else if(!/^\d/.test(no)){
+      no = cid + '.' + no;
+    }
+    bank.items.push({
+      id: ++maxId,
+      chapter: cid,
+      question: no + ' ' + q,
+      answer: String(it.answer || '')
+    });
+    added++;
+  });
+
+  if(!added){ toast('✗ 没有题目被导入（检查是否所有行都缺少题目列）'); return; }
+
+  activeBank = bank.id;
+  syncRefs();
+  cur = 0; ED.idx = 0;
+  refreshAllViews();
+  paintBanks();
+  saveBank(true);
+  closeMask('bulkMask');
+  toast('✓ 已导入 ' + added + ' 题到「' + bank.name + '」' + (newCh ? '，新建 ' + newCh + ' 个章节' : ''));
+}
+
+function openBulk(){
+  const sel = document.getElementById('bulkTarget');
+  if(sel){
+    sel.innerHTML = BANKS.map(function(b){
+      return '<option value="' + esc(b.id) + '">' + esc(b.name) + '（' + b.items.length + ' 题）</option>';
+    }).join('');
+    sel.value = activeBank;
+  }
+  const ta = document.getElementById('bulkText');
+  if(ta && !ta.value.trim()) ta.value = '';
+  const pv = document.getElementById('bulkPrev');
+  if(pv) pv.innerHTML = '';
+  const fn = document.getElementById('bulkFileName');
+  if(fn) fn.textContent = '未选择文件';
+  const n = document.getElementById('bulkN');
+  if(n) n.textContent = '—';
+  document.getElementById('bulkMask').classList.add('show');
+}
+
+function bulkTemplateCsv(){
+  const keys = Object.keys(CH_NAMES).sort(function(a, b){ return Number(a) - Number(b); });
+  const chName = keys.length ? CH_NAMES[keys[0]] : '第1章 示例章节';
+  const csv = '\uFEFF题号,章节,题目,答案\n' +
+    '1.1,' + chName + ',请简述华为 AI 解决方案的三个层次,1) 硬件层\\n2) 平台层\\n3) 应用层\n' +
+    '1.2,' + chName + ',什么是 ModelArts 的自动学习,面向零代码用户的可视化建模能力\\n支持图像分类、物体检测、预测分析\n' +
+    '# 以 # 开头的行为注释，不会被导入\n';
+  download('题库导入模板.csv', csv, 'text/csv');
+  toast('已下载 CSV 模板：Excel 填好后另存为 CSV，或直接复制粘贴到导入框');
+}
+
+function bulkTemplateJson(){
+  const tpl = {
+    name: '示例题库',
+    chapters: { '1': '第1章 示例章节' },
+    items: [
+      { id: 1, chapter: 1, question: '1.1 这里写题干（首行会作为列表标题）', answer: '这里写答案，支持 Markdown' },
+      { id: 2, chapter: 1, question: '1.2 第二题题干', answer: '第二题答案' }
+    ]
+  };
+  download('题库导入模板.json', JSON.stringify(tpl, null, 2), 'application/json');
+  toast('已下载 JSON 模板');
+}
+
+const ED = { idx: 0, kw: '' };
+
+function edSplit(it){
+  const lines = String(it.question || '').split('\n');
+  const first = lines[0] || '';
+  const m = first.match(/^\s*(\d+(?:\.\d+)*)\s*(.*)$/);
+  return {
+    no: m ? m[1] : '',
+    title: m ? m[2] : first,
+    body: lines.slice(1).join('\n').replace(/^\n+/, '').replace(/\s+$/, ''),
+    answer: it.answer || ''
+  };
+}
+function jsonSafe(o){ return JSON.stringify(o, null, 1).replace(/<\//g, '<\\/'); }
+function download(name, text, mime){
+  const blob = new Blob([text], { type: (mime || 'text/html') + ';charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+}
+function buildPageHTML(){
+  const clone = document.documentElement.cloneNode(true);
+  const bd = clone.querySelector('#bankData'), bc = clone.querySelector('#bankChapters');
+  const _cb = curBank();
+  const _main = _cb && _cb.kind !== 'lab' ? _cb : (BANKS.find(function(b){ return b.kind !== 'lab'; }) || null);
+  if(bd) bd.textContent = jsonSafe(_main ? _main.items : DATA);
+  if(bc) bc.textContent = jsonSafe(_main ? _main.chapters : CH_NAMES);
+  /* v9.27：实验题库内联进导出页（差集压缩），否则导出文件里没有实验题内容 */
+  const _lb = BANKS.find(function(b){ return b.id === 'lab'; });
+  if(_lb){
+    var _pack = { id: 'lab', name: _lb.name, kind: 'lab', version: _lb.version,
+                  chapters: _lb.chapters || {}, items: cleanItems(_lb.items) };
+    var _c = compressLabItems(_pack.items);
+    _pack.items = _c.items;
+    if(_c.treeBase) _pack.treeBase = _c.treeBase;
+    var _ld = clone.querySelector('#labData');
+    if(!_ld){
+      _ld = document.createElement('script');
+      _ld.type = 'application/json';
+      _ld.id = 'labData';
+      var _first = clone.querySelector('body script') || clone.querySelector('script');
+      if(_first && _first.parentNode) _first.parentNode.insertBefore(_ld, _first);
+      else { var _body = clone.querySelector('body'); if(_body) _body.appendChild(_ld); }
+    }
+    _ld.textContent = jsonSafe(_pack);
+  }
+  const nav = clone.querySelector('#navbar'); if(nav) nav.innerHTML = '';
+  const grid = clone.querySelector('#listGrid'); if(grid) grid.innerHTML = '';
+  const dr = clone.querySelector('#drawer'); if(dr) dr.classList.remove('show');
+  const b = clone.querySelector('body'); if(b) b.className = '';
+  const fb = clone.querySelector('#fb'); if(fb) fb.className = 'fb';
+  const dw = clone.querySelector('#diffWrap'); if(dw) dw.setAttribute('style', 'display:none');
+  return '<!DOCTYPE html>\n' + clone.outerHTML;
+}
+
+function openDrawer(){
+  ED.idx = cur;
+  ED.kw = '';
+  document.getElementById('dwSearch').value = '';
+  document.body.classList.add('dw-open');
+  document.getElementById('drawer').classList.add('show');
+  renderDwList(); fillDrawerForm();
+}
+function closeDrawer(){
+  clearTimeout(edTimer);
+  saveBank();
+  document.body.classList.remove('dw-open');
+  document.getElementById('drawer').classList.remove('show');
+}
+function renderDwList(){
+  const box = document.getElementById('dwItems');
+  const k = ED.kw.toLowerCase();
+  let html = '';
+  DATA.forEach((it, i)=>{
+    const p = edSplit(it);
+    if(k && !((p.no + ' ' + p.title + ' ' + p.body + ' ' + p.answer).toLowerCase().includes(k))) return;
+    html += '<div class="dw-it' + (i === ED.idx ? ' on' : '') + '" data-i="' + i + '">'
+      + '<span class="n">' + esc(p.no || '—') + '</span>'
+      + '<span class="t">' + esc(p.title || '(无标题)') + '</span></div>';
+  });
+  box.innerHTML = html || '<div style="padding:16px 10px;font-size:12px;color:var(--ink2);text-align:center">没有匹配的题目</div>';
+  document.getElementById('dwCnt').textContent = DATA.length + ' 题 · ' + Object.keys(CH_NAMES).length + ' 章';
+}
+function fillChSel(){
+  const sel = document.getElementById('eCh');
+  const ids = Object.keys(CH_NAMES).sort((a, b)=>Number(a) - Number(b));
+  sel.innerHTML = ids.map(id=>'<option value="' + id + '">' + esc(CH_NAMES[id]) + '</option>').join('')
+    + '<option value="__new">＋ 新增章节…</option>';
+}
+/* 实验题库条目（带 title/no 字段，可能没有终端），与真题「题号+题干」结构不同 */
+function isLabItem(it){ return !!(it && (it.term || 'title' in it)); }
+
+function fillDrawerForm(){
+  const it = DATA[ED.idx]; if(!it) return;
+  if(isLabItem(it)){
+    /* 实验题：字段独立存储，不能按真题「首行拆题号」的方式解析，否则编辑会串味 */
+    document.getElementById('eNo').value = it.no || '';
+    document.getElementById('eTitle').value = it.title || '';
+    document.getElementById('eBody').value = it.question || '';
+    document.getElementById('eAns').value = it.answer || '';
+    document.getElementById('eHint').value = it.hint || it.solution || '';
+  } else {
+    const p = edSplit(it);
+    document.getElementById('eNo').value = p.no;
+    document.getElementById('eTitle').value = p.title;
+    document.getElementById('eBody').value = p.body;
+    document.getElementById('eAns').value = p.answer;
+    document.getElementById('eHint').value = it.solution || it.hint || '';
+  }
+  fillChSel();
+  document.getElementById('eCh').value = String(it.chapter);
+}
+/* 主页面 + 抽屉列表一起实时刷新（不重置答案区/草稿） */
+function softRefresh(){
+  buildNav();
+  refreshStats();
+  const it = DATA[cur];
+  if(it){
+    document.getElementById('cBadge').textContent = labelOf(cur);
+    document.getElementById('cCh').textContent = CH_NAMES[it.chapter] || ('第' + it.chapter + '章');
+    const first = String(it.question || '').split('\n')[0] || '';
+    const rest = bodyOf(it);
+    document.getElementById('qBody').innerHTML =
+      '<h3 class="qtitle">' + inline(first) + '</h3>' + (rest ? renderMD(rest) : '');
+    document.getElementById('aBody').innerHTML = renderMD(it.answer || '（无参考答案）');
+    paintNav();
+    updateStatusChips();
+  }
+  if(view === 'list') renderList();
+  renderDwList();
+  // 编辑提示后，实时刷新实验题的「💡 提示」内容（不重置终端）
+  if(typeof isLabBank === 'function' && isLabBank()){
+    var _lh = document.getElementById('labHint'), _li = DATA[cur];
+    if(_lh && _li) _lh.innerHTML = renderMD(_li.solution || _li.hint || '（暂无提示）');
+  }
+}
+let edTimer = null;
+function guardPreview(){
+  if(previewSnap){ toast('正在预览历史版本，请先「退出预览」再编辑'); return false; }
+  return true;
+}
+function applyEdit(){
+  if(!guardPreview()) return;
+  const it = DATA[ED.idx]; if(!it) return;
+  const no = document.getElementById('eNo').value.trim();
+  const title = document.getElementById('eTitle').value;
+  const bodyT = document.getElementById('eBody').value.replace(/\r/g, '').trim();
+  const ansV = document.getElementById('eAns').value.replace(/\r/g, '');
+  const hintV = document.getElementById('eHint').value.replace(/\r/g, '');
+  if(isLabItem(it)){
+    /* v9.26：实验题就地更新 title/hint/question，页面与远端同步看到改动 */
+    if(no) it.no = no;
+    it.title = title;
+    if(bodyT) it.question = bodyT;
+    it.hint = hintV;
+    it.answer = ansV;
+  } else {
+    it.question = ((no ? no + ' ' : '') + title).trim() + (bodyT ? '\n' + bodyT : '');
+    it.answer = ansV;
+    it.solution = hintV;
+  }
+  it.chapter = Number(document.getElementById('eCh').value) || it.chapter;
+  // 输入防抖：避免每敲一个字就重建 36 个导航按钮
+  clearTimeout(edTimer);
+  edTimer = setTimeout(()=>{ saveBank(true); softRefresh(); }, 130);
+}
+function edGoto(i){
+  if(i < 0 || i >= DATA.length) return;
+  ED.idx = i;
+  goPractice(i);
+  renderDwList(); fillDrawerForm();
+}
+function edAdd(){
+  if(!guardPreview()) return;
+  const base = DATA[ED.idx] || { chapter: Number(Object.keys(CH_NAMES)[0] || 1) };
+  const nid = DATA.reduce((m, it)=>Math.max(m, Number(it.id) || 0), 0) + 1;
+  DATA.splice(ED.idx + 1, 0, {
+    id: nid, chapter: base.chapter, question: '', answer: '', solution: ''
+  });
+  saveBank(true);
+  ED.idx = ED.idx + 1;
+  buildNav(); refreshStats();
+  renderDwList(); fillDrawerForm();
+  document.getElementById('eTitle').focus();
+  if(view === 'practice'){ cur = Math.min(cur, DATA.length - 1); }
+  toast('已新增一题，填完标题和答案即可');
+}
+let delArmed = null;
+function edDel(){
+  if(!guardPreview()) return;
+  if(DATA.length <= 1){ toast('至少保留一道题'); return; }
+  const btn = document.getElementById('btnEDel');
+  if(!delArmed){
+    btn.textContent = '⚠ 再点一次删除';
+    delArmed = setTimeout(()=>{ btn.textContent = '删除本题'; delArmed = null; }, 3000);
+    return;
+  }
+  clearTimeout(delArmed); delArmed = null;
+  btn.textContent = '删除本题';
+  DATA.splice(ED.idx, 1);
+  saveBank(true);
+  ED.idx = Math.max(0, Math.min(ED.idx, DATA.length - 1));
+  cur = Math.max(0, Math.min(cur, DATA.length - 1));
+  buildNav(); refreshStats();
+  if(view === 'practice') renderCard(); else renderList();
+  renderDwList(); fillDrawerForm();
+  toast('已删除');
+}
+
+
+
+
+/* ================= LAB-MODULE JS ================= */
+/* ================= 实验上机 · Linux 终端 / vim 模拟 ================= */
+var LAB = (function(){
+  'use strict';
+
+  var S = {
+    item: null, root: '/', cwd: '/', env: '', fs: {}, hist: [], el: null, vim: null, mounted: false,
+    keyLog: [], fileLog: []
+  };
+
+  /* ---------- 路径工具 ---------- */
+  function chain(p){
+    var out = [], cur = '';
+    p.split('/').forEach(function(x){
+      if(!x) return;
+      cur += '/' + x;
+      out.push(cur);
+    });
+    return out;
+  }
+  function dirname(p){
+    var i = p.lastIndexOf('/');
+    return i <= 0 ? '/' : p.slice(0, i);
+  }
+  function base(p){
+    var i = p.lastIndexOf('/');
+    return i < 0 ? p : p.slice(i + 1);
+  }
+  function norm(p, cwd){
+    if(p === undefined || p === null || p === '') p = '.';
+    p = String(p);
+    if(p === '~') p = '/home/ma-user';
+    else if(p.slice(0, 2) === '~/') p = '/home/ma-user' + p.slice(1);
+    var base0 = p.charAt(0) === '/' ? '' : (cwd || '/');
+    var parts = (base0 + '/' + p).split('/'), out = [];
+    parts.forEach(function(x){
+      if(!x || x === '.') return;
+      if(x === '..'){ out.pop(); return; }
+      out.push(x);
+    });
+    return '/' + out.join('/');
+  }
+  function isDir(p){ var n = S.fs[p]; return !!n && n.t === 'd'; }
+  function isFile(p){ var n = S.fs[p]; return !!n && n.t === 'f'; }
+
+  /* ---------- 构建虚拟文件系统 ---------- */
+  function buildFS(t){
+    var fs = { '/': {t:'d'}, '/home': {t:'d'}, '/home/ma-user': {t:'d'} };
+    chain(t.root).forEach(function(p){ fs[p] = {t:'d'}; });
+    chain(t.cwd || t.root).forEach(function(p){ if(!fs[p]) fs[p] = {t:'d'}; });
+    if(t.tree){
+      (t.tree.d || []).forEach(function(rel){ var q = norm(t.root + '/' + rel, '/'); if(!fs[q]) fs[q] = {t:'d'}; });
+      (t.tree.f || []).forEach(function(rel){ var q = norm(t.root + '/' + rel, '/'); if(!fs[q]) fs[q] = {t:'f', c:''}; });
+    }
+    Object.keys(t.fs || {}).forEach(function(rel){
+      var abs = rel.charAt(0) === '/' ? rel : (t.root.replace(/\/$/, '') + '/' + rel);
+      abs = norm(abs, '/');
+      var d = dirname(abs);
+      chain(d).forEach(function(p){ if(!fs[p]) fs[p] = {t:'d'}; });
+      // 父路径若被声明为文件则跳过
+      fs[abs] = {t:'f', c: String(t.fs[rel])};
+    });
+    // v9.14：注入 exam01 考场目录快照的真实文件内容
+    // 只填充「已声明但内容为空」的文件，不覆盖题目显式给定的内容
+    (function(){
+      var G = (typeof EXAM01_FS !== 'undefined' && EXAM01_FS) ? EXAM01_FS : null;
+      var byteLen = function(str){ try{ return new TextEncoder().encode(str).length; }catch(e){ return str.length; } };
+      if(!G) return;
+      Object.keys(G).forEach(function(rel){
+        var abs = norm(t.root.replace(/\/$/, '') + '/' + rel, '/');
+        var ex = fs[abs];
+        if(ex && ex.t === 'f' && !ex.c){ ex.c = String(G[rel]); ex.sz = byteLen(ex.c); }
+        else if(!ex){
+          chain(dirname(abs)).forEach(function(p){ if(!fs[p]) fs[p] = {t:'d'}; });
+          fs[abs] = { t:'f', c: String(G[rel]), sz: byteLen(String(G[rel])) };
+        }
+      });
+    })();
+    // 保证所有文件的父目录是 dir
+    Object.keys(fs).forEach(function(p){
+      var d = dirname(p);
+      if(!fs[d]) fs[d] = {t:'d'};
+    });
+    return fs;
+  }
+
+  /* ---------- DOM ---------- */
+  function build(){
+    if(S.mounted) return;
+    var card = document.getElementById('card');
+    var actions = card.querySelector('.actions');
+    var w = document.createElement('div');
+    w.className = 'labwrap';
+    w.id = 'labWrap';
+    w.innerHTML =
+      '<div class="lab-bar">' +
+        '<span class="lab-no" id="labNo">—</span>' +
+        '<span class="lab-task" id="labTask"></span>' +
+        '<button class="lb" id="labHintBtn" type="button">💡 提示</button>' +
+      '</div>' +
+      '<div class="lab-hint" id="labHint" hidden></div>' +
+      '<div class="term" id="term">' +
+        '<div class="term-fs-bar" id="termFsBar">' +
+          '<span class="fs-no" id="fsNo">终端</span>' +
+          '<span class="fs-task" id="fsTask"></span>' +
+          '<button class="fs-btn2 pri" id="fsCheck" type="button">✓ 提交检查</button>' +
+          '<button class="fs-btn2" id="fsExit" type="button">✕ 退出全屏</button>' +
+        '</div>' +
+        '<div class="term-out" id="termOut"></div>' +
+        '<div class="term-in"><span class="ps" id="ps1"></span>' +
+          '<span class="term-cmd" id="termCmd" contenteditable="true" spellcheck="false" ' +
+                'autocomplete="off" autocapitalize="off" autocorrect="off"></span>' +
+        '</div>' +
+        '<div class="lab-sug" id="labSug" hidden></div>' +
+        '<div class="vim softwrap" id="vim">' +
+          '<div class="vim-hd"><span class="nm" id="vimName">file</span>' +
+            '<span id="vimPos"></span><span class="md" id="vimMode">normal</span></div>' +
+          '<div class="vim-body">' +
+            '<div class="vim-gutter" id="vimGutter"></div>' +
+            '<textarea class="vim-ta" id="vimTa" spellcheck="false" wrap="soft"></textarea>' +
+          '</div>' +
+          '<div class="vim-cmdbar" id="vimCmdbar"><span id="vimPrompt">:</span>' +
+            '<input id="vimCmdIn" autocomplete="off" spellcheck="false"></div>' +
+          '<div class="vim-msg" id="vimMsg"></div>' +
+          '<div class="vim-ft"><span id="vimHintTxt">i/a/o 插入 · Esc 回普通 · h j k l 移动 · 0 $ · w b · gg G · yy 复制 · dd 删除 · p 粘贴 · u 撤销 · v 选择 · /搜索 · :wq 保存退出（鼠标已禁用）</span>' +
+            '<span class="dirty" id="vimDirty"></span></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="term-grip" id="termGrip" title="上下拖动调整高度 · 双击恢复默认">' +
+        '<span class="bar"></span>' +
+        '<button class="fs-btn" id="termFsBtn" type="button" title="全屏终端（Esc 退出）">⛶</button>' +
+      '</div>' +
+      '<div class="lab-check" id="labCheck"></div>' +
+      '<div class="lab-shots" id="labShots"></div>';
+    actions.parentNode.insertBefore(w, actions);
+    S.el = {
+      wrap: w,
+      no: w.querySelector('#labNo'),
+      task: w.querySelector('#labTask'),
+      hintBtn: w.querySelector('#labHintBtn'),
+      hint: w.querySelector('#labHint'),
+      term: w.querySelector('#term'),
+      out: w.querySelector('#termOut'),
+      ps: w.querySelector('#ps1'),
+      cmd: w.querySelector('#termCmd'),
+      sug: w.querySelector('#labSug'),
+      vim: w.querySelector('#vim'),
+      vimName: w.querySelector('#vimName'),
+      vimPos: w.querySelector('#vimPos'),
+      vimMode: w.querySelector('#vimMode'),
+      vimGutter: w.querySelector('#vimGutter'),
+      vimTa: w.querySelector('#vimTa'),
+      vimCmdbar: w.querySelector('#vimCmdbar'),
+      vimPrompt: w.querySelector('#vimPrompt'),
+      vimCmdIn: w.querySelector('#vimCmdIn'),
+      vimMsg: w.querySelector('#vimMsg'),
+      vimDirty: w.querySelector('#vimDirty'),
+      check: w.querySelector('#labCheck')
+    };
+    bindUI();
+    S.mounted = true;
+    if(typeof initTermGrip === 'function') initTermGrip();
+  }
+
+  /* ---------- 输出 ---------- */
+  function out(text, cls){
+    var el = S.el.out;
+    var span = document.createElement('span');
+    if(cls) span.className = cls;
+    span.textContent = text + '\n';
+    el.appendChild(span);
+    el.scrollTop = el.scrollHeight;
+  }
+  /* vim 内部消息行：错误/保存提示写在 vim 里，不进 shell 输出区 */
+  function vimMsg(text, cls){
+    if(!S.el || !S.el.vimMsg) return;
+    var el = S.el.vimMsg;
+    el.textContent = text || '';
+    el.className = 'vim-msg' + (text ? ' on' : '') + (cls ? ' ' + cls : '');
+  }
+  function outRaw(html){
+    var el = S.el.out;
+    var div = document.createElement('div');
+    div.innerHTML = html;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+  function promptStr(){
+    var p = S.cwd === '/home/ma-user' ? '~' : S.cwd.replace(/^\/home\/ma-user/, '~');
+    var env = S.env ? '(' + S.env + ') ' : '';
+    return env + 'ma-user@npu:' + p + '$';
+  }
+  function paintPS(){
+    if(!S.el) return;
+    S.el.ps.textContent = promptStr() + '\u00a0';
+  }
+  /* ---------- v9.15 终端高度拖拽 ---------- */
+  var TERM_KEY = 'hcai-term-h';
+  var TERM_DEF = 520;
+  function initTermGrip(){
+    var grip = document.getElementById('termGrip');
+    var term = document.getElementById('term');
+    var fsBtn = document.getElementById('termFsBtn');
+    var fsNo = document.getElementById('fsNo');
+    var fsTask = document.getElementById('fsTask');
+    var fsExit = document.getElementById('fsExit');
+    var fsCheck = document.getElementById('fsCheck');
+    if(!grip || !term) return;
+
+    function maxH(){ return Math.max(260, window.innerHeight - 170); }
+    function setH(px, persist){
+      px = Math.round(Math.max(160, Math.min(px, maxH())));
+      term.style.setProperty('--term-h', px + 'px');
+      if(persist){ try{ localStorage.setItem(TERM_KEY, String(px)); }catch(err){} }
+      return px;
+    }
+    var saved = parseInt(localStorage.getItem(TERM_KEY) || '', 10);
+    var curH = setH(saved >= 160 ? saved : TERM_DEF, false);
+
+    var dragging = false, startY = 0, startH = 0, lastH = curH;
+    grip.addEventListener('pointerdown', function(e){
+      if(e.target && e.target.id === 'termFsBtn') return;
+      dragging = true;
+      startY = e.clientY;
+      startH = parseInt(term.style.getPropertyValue('--term-h'), 10) || TERM_DEF;
+      lastH = startH;
+      grip.classList.add('dragging');
+      try{ if(grip.setPointerCapture) grip.setPointerCapture(e.pointerId); }catch(_){}
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', stop);
+      e.preventDefault();
+    });
+    function onMove(e){
+      if(!dragging) return;
+      lastH = setH(startH + (e.clientY - startY), false);
+      if(e.cancelable) e.preventDefault();
+    }
+    function stop(){
+      if(!dragging) return;
+      dragging = false;
+      grip.classList.remove('dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      try{ localStorage.setItem(TERM_KEY, String(lastH)); }catch(err){}
+    }
+    grip.addEventListener('pointercancel', stop);
+    grip.addEventListener('dblclick', function(){ lastH = setH(TERM_DEF, true); });
+
+    /* 全屏：纯 CSS 伪全屏（不依赖浏览器原生 fullscreen API，避免 Esc 冲突） */
+    function syncFsUi(){
+      if(fsNo && S.el && S.el.no) fsNo.textContent = S.el.no.textContent || '终端';
+      if(fsTask && S.el && S.el.task) fsTask.textContent = S.el.task.textContent || '';
+      if(fsExit) fsExit.textContent = '✕ 退出全屏';
+      if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
+      setTimeout(function(){ if(S.el && S.el.cmd) S.el.cmd.focus(); }, 80);
+    }
+    function enterFs(){
+      term.classList.add('term-fs'); syncFsUi();
+    }
+    function exitFs(){
+      term.classList.remove('term-fs');
+      if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
+    }
+    if(fsBtn) fsBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); if(term.classList.contains('term-fs')) exitFs(); else enterFs(); });
+    if(fsExit) fsExit.addEventListener('click', exitFs);
+    if(fsCheck) fsCheck.addEventListener('click', function(){ exitFs(); setTimeout(function(){ var b=document.getElementById('btnCheck'); if(b) b.click(); },120); });
+    /* Vim 激活时 Esc 交给 Vim（回普通模式），不退出全屏；非 Vim 时 Esc 退出全屏 */
+    document.addEventListener('keydown', function(e){
+      if(e.key === 'Escape' && term.classList.contains('term-fs')){
+        if(S && S.vim) return; /* Vim 处理 Esc */
+        exitFs();
+      }
+    });
+    window.addEventListener('resize', function(){ var h=parseInt(term.style.getPropertyValue('--term-h'),10)||TERM_DEF; if(h>maxH()) setH(maxH(),false); });
+  }
+
+  /* contenteditable 内联方案：续行天然从容器左缘(列0)开始，无需缩进补偿 */
+  function syncCmdIndent(){}
+  /* 光标在 contenteditable 中的文本偏移 */
+  function caretPos(el){
+    var sel = window.getSelection();
+    if(!sel || !sel.rangeCount) return (el.textContent || '').length;
+    var r = sel.getRangeAt(0);
+    var pre = r.cloneRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(r.endContainer, r.endOffset);
+    return pre.toString().length;
+  }
+  function setCaret(el, pos){
+    el.focus();
+    var range = document.createRange(), off = pos, node;
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+    while((node = walker.nextNode())){
+      if(off <= node.length){ range.setStart(node, off); range.collapse(true);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); return; }
+      off -= node.length;
+    }
+    range.selectNodeContents(el); range.collapse(false);
+    var s2 = window.getSelection(); s2.removeAllRanges(); s2.addRange(range);
+  }
+
+  function echoCmd(line){
+    var d = document.createElement('div');
+    d.className = 'to-cmd';
+    var s = document.createElement('span');
+    s.className = 'ps';
+    s.textContent = promptStr() + ' ';
+    d.appendChild(s);
+    d.appendChild(document.createTextNode(line));
+    S.el.out.appendChild(d);
+  }
+
+  /* ---------- 命令表 ---------- */
+  var CMDS = ['pwd','ls','ll','cd','cat','clear','help','history','echo','mkdir','touch','rm','mv','cp',
+              'conda','source','export','vim','vi','python','python3','bash','sh','watch','npu-smi',
+              'kill','grep','tail','head','chmod','wc','tree','sleep'];
+
+  /* 子命令 / 常用参数补全（只在第二个词位置生效） */
+  var SUBS = {
+    conda: ['activate', 'deactivate', 'env', 'info', 'create', 'install', 'list'],
+    'npu-smi': ['info'],
+    watch: ['-n1', 'npu-smi'],
+    source: ['env_npu.sh', '~/.bashrc', '/usr/local/Ascend/ascend-toolkit/set_env.sh'],
+    rm: ['-rf', '-f', '-r'],
+    mkdir: ['-p'],
+    ls: ['-l', '-a', '-lh'],
+    ll: ['-a'],
+    cp: ['-r'],
+    mv: ['-f']
+  };
+
+  function helpText(){
+    return [
+      '可用命令（模拟）：',
+      '  目录 : pwd  ls  ll  cd  mkdir  tree',
+      '  文件 : cat  touch  rm  mv  cp  echo "x" > f',
+      '  环境 : conda activate env1|env0   source xxx.sh   export K=V',
+      '  运行 : python xxx.py [--参数]   bash xxx.sh',
+      '  编辑 : vim xxx / vi xxx    （i 插入，Esc 退出，:wq 保存退出）',
+      '  查看 : npu-smi info   watch -n1 npu-smi info   history   clear',
+      '',
+      'Tab 补全：命令名和当前目录下的文件名（只补真实存在的东西）'
+    ].join('\n');
+  }
+
+  /* ---------- 命令执行 ---------- */
+  function exec(line){
+    line = String(line || '').trim();
+    if(!line) return;
+    echoCmd(line);
+    S.hist.push(line);
+    try{ run(line); }catch(e){ out('lab: 模拟器内部错误 ' + (e && e.message), 'to-err'); }
+    paintPS();
+    if(S.item && S.el && S.el.check && S.el.check.classList.contains('on')){ try{ check(S.item, true); }catch(e){} }
+  }
+
+  function splitArgs(s){
+    var a = [], cur = '', q = null;
+    for(var i = 0; i < s.length; i++){
+      var c = s.charAt(i);
+      if(q){
+        if(c === q){ q = null; } else { cur += c; }
+        continue;
+      }
+      if(c === '"' || c === "'"){ q = c; continue; }
+      if(/\s/.test(c)){ if(cur){ a.push(cur); cur = ''; } continue; }
+      cur += c;
+    }
+    if(cur) a.push(cur);
+    return a;
+  }
+
+  function run(line){
+    // 重定向
+    var redir = null, m = line.match(/^(.*?)\s*(>>|>)\s*([^\s>]+)\s*$/);
+    if(m){ line = m[1]; redir = {op: m[2], path: m[3]}; }
+
+    var argv = splitArgs(line);
+    if(!argv.length) return;
+    var c = argv[0], args = argv.slice(1);
+    var res = '';
+
+    switch(c){
+      case 'pwd': res = S.cwd; break;
+      case 'ls': res = doLs(args); break;
+      case 'll': res = doLs(args, true); break;
+      case 'tree': res = doTree(); break;
+      case 'cd': res = doCd(args[0]); break;
+      case 'cat': res = doCat(args); break;
+      case 'clear': if(S.el) S.el.out.innerHTML = ''; return;
+      case 'help': res = helpText(); break;
+      case 'history': res = S.hist.map(function(h, i){ return String(i + 1).padStart(4) + '  ' + h; }).join('\n'); break;
+      case 'echo': res = args.join(' '); break;
+      case 'mkdir': res = doMkdir(args); break;
+      case 'touch': res = doTouch(args); break;
+      case 'rm': res = doRm(args); break;
+      case 'mv': res = doMv(args); break;
+      case 'cp': res = doCp(args); break;
+      case 'conda': res = doConda(args); break;
+      case 'source': res = args.length ? 'INFO: sourced ' + args[0] : 'source: 缺少文件名'; break;
+      case 'export': res = args.length ? 'INFO: export ' + args.join(' ') : ''; break;
+      case 'vim': case 'vi': return vimOpen(args[0]);
+      case 'python': case 'python3': return doPython(args);
+      case 'bash': case 'sh': return doBash(args);
+      case 'watch': return doWatch(args);
+      case 'npu-smi': return out(npuTable(), 'to-out');
+      case 'kill': return out('已结束进程 ' + (args.join(' ') || '(无参数)'), 'to-dim');
+      case 'tail': case 'head': return doHeadTail(c, args);
+      case 'grep': return doGrep(args);
+      case 'wc': return out('  100  500 4000 ' + (args[args.length - 1] || 'file'), 'to-out');
+      case 'chmod': case 'sleep':
