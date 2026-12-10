@@ -3991,4 +3991,925 @@ var LAB = (function(){
         if(ex && ex.t === 'f' && !ex.c){ ex.c = String(G[rel]); ex.sz = byteLen(ex.c); }
         else if(!ex){
           chain(dirname(abs)).forEach(function(p){ if(!fs[p]) fs[p] = {t:'d'}; });
-          fs[abs] = { t:'
+          fs[abs] = { t:'f', c: String(G[rel]), sz: byteLen(String(G[rel])) };
+        }
+      });
+    })();
+    // 保证所有文件的父目录是 dir
+    Object.keys(fs).forEach(function(p){
+      var d = dirname(p);
+      if(!fs[d]) fs[d] = {t:'d'};
+    });
+    return fs;
+  }
+
+  /* ---------- DOM ---------- */
+  function build(){
+    if(S.mounted) return;
+    var card = document.getElementById('card');
+    var actions = card.querySelector('.actions');
+    var w = document.createElement('div');
+    w.className = 'labwrap';
+    w.id = 'labWrap';
+    w.innerHTML =
+      '<div class="lab-bar">' +
+        '<span class="lab-no" id="labNo">—</span>' +
+        '<span class="lab-task" id="labTask"></span>' +
+        '<button class="lb" id="labHintBtn" type="button">💡 提示</button>' +
+      '</div>' +
+      '<div class="lab-hint" id="labHint" hidden></div>' +
+      '<div class="term" id="term">' +
+        '<div class="term-fs-bar" id="termFsBar">' +
+          '<span class="fs-no" id="fsNo">终端</span>' +
+          '<span class="fs-task" id="fsTask"></span>' +
+          '<button class="fs-btn2 pri" id="fsCheck" type="button">✓ 提交检查</button>' +
+          '<button class="fs-btn2" id="fsExit" type="button">✕ 退出全屏</button>' +
+        '</div>' +
+        '<div class="term-out" id="termOut"></div>' +
+        '<div class="term-in"><span class="ps" id="ps1"></span>' +
+          '<span class="term-cmd" id="termCmd" contenteditable="true" spellcheck="false" ' +
+                'autocomplete="off" autocapitalize="off" autocorrect="off"></span>' +
+        '</div>' +
+        '<div class="lab-sug" id="labSug" hidden></div>' +
+        '<div class="vim softwrap" id="vim">' +
+          '<div class="vim-hd"><span class="nm" id="vimName">file</span>' +
+            '<span id="vimPos"></span><span class="md" id="vimMode">normal</span></div>' +
+          '<div class="vim-body">' +
+            '<div class="vim-gutter" id="vimGutter"></div>' +
+            '<textarea class="vim-ta" id="vimTa" spellcheck="false" wrap="soft"></textarea>' +
+          '</div>' +
+          '<div class="vim-cmdbar" id="vimCmdbar"><span id="vimPrompt">:</span>' +
+            '<input id="vimCmdIn" autocomplete="off" spellcheck="false"></div>' +
+          '<div class="vim-msg" id="vimMsg"></div>' +
+          '<div class="vim-ft"><span id="vimHintTxt">i/a/o 插入 · Esc 回普通 · h j k l 移动 · 0 $ · w b · gg G · yy 复制 · dd 删除 · p 粘贴 · u 撤销 · v 选择 · /搜索 · :wq 保存退出（鼠标已禁用）</span>' +
+            '<span class="dirty" id="vimDirty"></span></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="term-grip" id="termGrip" title="上下拖动调整高度 · 双击恢复默认">' +
+        '<span class="bar"></span>' +
+        '<button class="fs-btn" id="termFsBtn" type="button" title="全屏终端（Esc 退出）">⛶</button>' +
+      '</div>' +
+      '<div class="lab-check" id="labCheck"></div>' +
+      '<div class="lab-shots" id="labShots"></div>';
+    actions.parentNode.insertBefore(w, actions);
+    S.el = {
+      wrap: w,
+      no: w.querySelector('#labNo'),
+      task: w.querySelector('#labTask'),
+      hintBtn: w.querySelector('#labHintBtn'),
+      hint: w.querySelector('#labHint'),
+      term: w.querySelector('#term'),
+      out: w.querySelector('#termOut'),
+      ps: w.querySelector('#ps1'),
+      cmd: w.querySelector('#termCmd'),
+      sug: w.querySelector('#labSug'),
+      vim: w.querySelector('#vim'),
+      vimName: w.querySelector('#vimName'),
+      vimPos: w.querySelector('#vimPos'),
+      vimMode: w.querySelector('#vimMode'),
+      vimGutter: w.querySelector('#vimGutter'),
+      vimTa: w.querySelector('#vimTa'),
+      vimCmdbar: w.querySelector('#vimCmdbar'),
+      vimPrompt: w.querySelector('#vimPrompt'),
+      vimCmdIn: w.querySelector('#vimCmdIn'),
+      vimMsg: w.querySelector('#vimMsg'),
+      vimDirty: w.querySelector('#vimDirty'),
+      check: w.querySelector('#labCheck')
+    };
+    bindUI();
+    S.mounted = true;
+    if(typeof initTermGrip === 'function') initTermGrip();
+  }
+
+  /* ---------- 输出 ---------- */
+  function out(text, cls){
+    var el = S.el.out;
+    var span = document.createElement('span');
+    if(cls) span.className = cls;
+    span.textContent = text + '\n';
+    el.appendChild(span);
+    el.scrollTop = el.scrollHeight;
+  }
+  /* vim 内部消息行：错误/保存提示写在 vim 里，不进 shell 输出区 */
+  function vimMsg(text, cls){
+    if(!S.el || !S.el.vimMsg) return;
+    var el = S.el.vimMsg;
+    el.textContent = text || '';
+    el.className = 'vim-msg' + (text ? ' on' : '') + (cls ? ' ' + cls : '');
+  }
+  function outRaw(html){
+    var el = S.el.out;
+    var div = document.createElement('div');
+    div.innerHTML = html;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  }
+  function promptStr(){
+    var p = S.cwd === '/home/ma-user' ? '~' : S.cwd.replace(/^\/home\/ma-user/, '~');
+    var env = S.env ? '(' + S.env + ') ' : '';
+    return env + 'ma-user@npu:' + p + '$';
+  }
+  function paintPS(){
+    if(!S.el) return;
+    S.el.ps.textContent = promptStr() + '\u00a0';
+  }
+  /* ---------- v9.15 终端高度拖拽 ---------- */
+  var TERM_KEY = 'hcai-term-h';
+  var TERM_DEF = 520;
+  function initTermGrip(){
+    var grip = document.getElementById('termGrip');
+    var term = document.getElementById('term');
+    var fsBtn = document.getElementById('termFsBtn');
+    var fsNo = document.getElementById('fsNo');
+    var fsTask = document.getElementById('fsTask');
+    var fsExit = document.getElementById('fsExit');
+    var fsCheck = document.getElementById('fsCheck');
+    if(!grip || !term) return;
+
+    function maxH(){ return Math.max(260, window.innerHeight - 170); }
+    function setH(px, persist){
+      px = Math.round(Math.max(160, Math.min(px, maxH())));
+      term.style.setProperty('--term-h', px + 'px');
+      if(persist){ try{ localStorage.setItem(TERM_KEY, String(px)); }catch(err){} }
+      return px;
+    }
+    var saved = parseInt(localStorage.getItem(TERM_KEY) || '', 10);
+    var curH = setH(saved >= 160 ? saved : TERM_DEF, false);
+
+    var dragging = false, startY = 0, startH = 0, lastH = curH;
+    grip.addEventListener('pointerdown', function(e){
+      if(e.target && e.target.id === 'termFsBtn') return;
+      dragging = true;
+      startY = e.clientY;
+      startH = parseInt(term.style.getPropertyValue('--term-h'), 10) || TERM_DEF;
+      lastH = startH;
+      grip.classList.add('dragging');
+      try{ if(grip.setPointerCapture) grip.setPointerCapture(e.pointerId); }catch(_){}
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', stop);
+      e.preventDefault();
+    });
+    function onMove(e){
+      if(!dragging) return;
+      lastH = setH(startH + (e.clientY - startY), false);
+      if(e.cancelable) e.preventDefault();
+    }
+    function stop(){
+      if(!dragging) return;
+      dragging = false;
+      grip.classList.remove('dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      try{ localStorage.setItem(TERM_KEY, String(lastH)); }catch(err){}
+    }
+    grip.addEventListener('pointercancel', stop);
+    grip.addEventListener('dblclick', function(){ lastH = setH(TERM_DEF, true); });
+
+    /* 全屏：纯 CSS 伪全屏（不依赖浏览器原生 fullscreen API，避免 Esc 冲突） */
+    function syncFsUi(){
+      if(fsNo && S.el && S.el.no) fsNo.textContent = S.el.no.textContent || '终端';
+      if(fsTask && S.el && S.el.task) fsTask.textContent = S.el.task.textContent || '';
+      if(fsExit) fsExit.textContent = '✕ 退出全屏';
+      if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
+      setTimeout(function(){ if(S.el && S.el.cmd) S.el.cmd.focus(); }, 80);
+    }
+    function enterFs(){
+      term.classList.add('term-fs'); syncFsUi();
+    }
+    function exitFs(){
+      term.classList.remove('term-fs');
+      if(S.el && S.el.out) S.el.out.scrollTop = S.el.out.scrollHeight;
+    }
+    if(fsBtn) fsBtn.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); if(term.classList.contains('term-fs')) exitFs(); else enterFs(); });
+    if(fsExit) fsExit.addEventListener('click', exitFs);
+    if(fsCheck) fsCheck.addEventListener('click', function(){ exitFs(); setTimeout(function(){ var b=document.getElementById('btnCheck'); if(b) b.click(); },120); });
+    /* Vim 激活时 Esc 交给 Vim（回普通模式），不退出全屏；非 Vim 时 Esc 退出全屏 */
+    document.addEventListener('keydown', function(e){
+      if(e.key === 'Escape' && term.classList.contains('term-fs')){
+        if(S && S.vim) return; /* Vim 处理 Esc */
+        exitFs();
+      }
+    });
+    window.addEventListener('resize', function(){ var h=parseInt(term.style.getPropertyValue('--term-h'),10)||TERM_DEF; if(h>maxH()) setH(maxH(),false); });
+  }
+
+  /* contenteditable 内联方案：续行天然从容器左缘(列0)开始，无需缩进补偿 */
+  function syncCmdIndent(){}
+  /* 光标在 contenteditable 中的文本偏移 */
+  function caretPos(el){
+    var sel = window.getSelection();
+    if(!sel || !sel.rangeCount) return (el.textContent || '').length;
+    var r = sel.getRangeAt(0);
+    var pre = r.cloneRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(r.endContainer, r.endOffset);
+    return pre.toString().length;
+  }
+  function setCaret(el, pos){
+    el.focus();
+    var range = document.createRange(), off = pos, node;
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+    while((node = walker.nextNode())){
+      if(off <= node.length){ range.setStart(node, off); range.collapse(true);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); return; }
+      off -= node.length;
+    }
+    range.selectNodeContents(el); range.collapse(false);
+    var s2 = window.getSelection(); s2.removeAllRanges(); s2.addRange(range);
+  }
+
+  function echoCmd(line){
+    var d = document.createElement('div');
+    d.className = 'to-cmd';
+    var s = document.createElement('span');
+    s.className = 'ps';
+    s.textContent = promptStr() + ' ';
+    d.appendChild(s);
+    d.appendChild(document.createTextNode(line));
+    S.el.out.appendChild(d);
+  }
+
+  /* ---------- 命令表 ---------- */
+  var CMDS = ['pwd','ls','ll','cd','cat','clear','help','history','echo','mkdir','touch','rm','mv','cp',
+              'conda','source','export','vim','vi','python','python3','bash','sh','watch','npu-smi',
+              'kill','grep','tail','head','chmod','wc','tree','sleep'];
+
+  /* 子命令 / 常用参数补全（只在第二个词位置生效） */
+  var SUBS = {
+    conda: ['activate', 'deactivate', 'env', 'info', 'create', 'install', 'list'],
+    'npu-smi': ['info'],
+    watch: ['-n1', 'npu-smi'],
+    source: ['env_npu.sh', '~/.bashrc', '/usr/local/Ascend/ascend-toolkit/set_env.sh'],
+    rm: ['-rf', '-f', '-r'],
+    mkdir: ['-p'],
+    ls: ['-l', '-a', '-lh'],
+    ll: ['-a'],
+    cp: ['-r'],
+    mv: ['-f']
+  };
+
+  function helpText(){
+    return [
+      '可用命令（模拟）：',
+      '  目录 : pwd  ls  ll  cd  mkdir  tree',
+      '  文件 : cat  touch  rm  mv  cp  echo "x" > f',
+      '  环境 : conda activate env1|env0   source xxx.sh   export K=V',
+      '  运行 : python xxx.py [--参数]   bash xxx.sh',
+      '  编辑 : vim xxx / vi xxx    （i 插入，Esc 退出，:wq 保存退出）',
+      '  查看 : npu-smi info   watch -n1 npu-smi info   history   clear',
+      '',
+      'Tab 补全：命令名和当前目录下的文件名（只补真实存在的东西）'
+    ].join('\n');
+  }
+
+  /* ---------- 命令执行 ---------- */
+  function exec(line){
+    line = String(line || '').trim();
+    if(!line) return;
+    echoCmd(line);
+    S.hist.push(line);
+    try{ run(line); }catch(e){ out('lab: 模拟器内部错误 ' + (e && e.message), 'to-err'); }
+    paintPS();
+    if(S.item && S.el && S.el.check && S.el.check.classList.contains('on')){ try{ check(S.item, true); }catch(e){} }
+  }
+
+  function splitArgs(s){
+    var a = [], cur = '', q = null;
+    for(var i = 0; i < s.length; i++){
+      var c = s.charAt(i);
+      if(q){
+        if(c === q){ q = null; } else { cur += c; }
+        continue;
+      }
+      if(c === '"' || c === "'"){ q = c; continue; }
+      if(/\s/.test(c)){ if(cur){ a.push(cur); cur = ''; } continue; }
+      cur += c;
+    }
+    if(cur) a.push(cur);
+    return a;
+  }
+
+  function run(line){
+    // 重定向
+    var redir = null, m = line.match(/^(.*?)\s*(>>|>)\s*([^\s>]+)\s*$/);
+    if(m){ line = m[1]; redir = {op: m[2], path: m[3]}; }
+
+    var argv = splitArgs(line);
+    if(!argv.length) return;
+    var c = argv[0], args = argv.slice(1);
+    var res = '';
+
+    switch(c){
+      case 'pwd': res = S.cwd; break;
+      case 'ls': res = doLs(args); break;
+      case 'll': res = doLs(args, true); break;
+      case 'tree': res = doTree(); break;
+      case 'cd': res = doCd(args[0]); break;
+      case 'cat': res = doCat(args); break;
+      case 'clear': if(S.el) S.el.out.innerHTML = ''; return;
+      case 'help': res = helpText(); break;
+      case 'history': res = S.hist.map(function(h, i){ return String(i + 1).padStart(4) + '  ' + h; }).join('\n'); break;
+      case 'echo': res = args.join(' '); break;
+      case 'mkdir': res = doMkdir(args); break;
+      case 'touch': res = doTouch(args); break;
+      case 'rm': res = doRm(args); break;
+      case 'mv': res = doMv(args); break;
+      case 'cp': res = doCp(args); break;
+      case 'conda': res = doConda(args); break;
+      case 'source': res = args.length ? 'INFO: sourced ' + args[0] : 'source: 缺少文件名'; break;
+      case 'export': res = args.length ? 'INFO: export ' + args.join(' ') : ''; break;
+      case 'vim': case 'vi': return vimOpen(args[0]);
+      case 'python': case 'python3': return doPython(args);
+      case 'bash': case 'sh': return doBash(args);
+      case 'watch': return doWatch(args);
+      case 'npu-smi': return out(npuTable(), 'to-out');
+      case 'kill': return out('已结束进程 ' + (args.join(' ') || '(无参数)'), 'to-dim');
+      case 'tail': case 'head': return doHeadTail(c, args);
+      case 'grep': return doGrep(args);
+      case 'wc': return out('  100  500 4000 ' + (args[args.length - 1] || 'file'), 'to-out');
+      case 'chmod': case 'sleep': return out('', 'to-dim');
+      default:
+        out(c + ': command not found（本模拟器只支持考试常用命令，输入 help 查看）', 'to-err');
+        return;
+    }
+    if(redir && typeof res === 'string'){
+      var p = norm(redir.path, S.cwd);
+      var old = isFile(p) ? S.fs[p].c : '';
+      S.fs[p] = {t:'f', c: redir.op === '>>' ? (old + res + '\n') : (res + '\n')};
+      return;
+    }
+    if(typeof res === 'string' && res !== '') out(res, 'to-out');
+  }
+
+  function doLs(args, long){
+    var flags = args.filter(function(a){ return a.charAt(0) === '-'; }).join('');
+    if(flags.indexOf('l') >= 0) long = true;   /* v9.14：ls -l 与 ll 一致走长格式 */
+    var rest = args.filter(function(a){ return a.charAt(0) !== '-'; });
+    var target = norm(rest[0] || '.', S.cwd);
+    if(!S.fs[target]) return 'ls: cannot access \'' + (rest[0] || '.') + '\': No such file or directory';
+    if(isFile(target)) return base(target);
+    var kids = Object.keys(S.fs).filter(function(p){ return p !== target && dirname(p) === target; }).sort();
+    if(!kids.length) return '';
+    if(long){
+      return kids.map(function(p){
+        var n = S.fs[p];
+        var sz = n.t === 'd' ? 4096 : String(n.sz != null ? n.sz : (n.c || '').length * 8).padStart(7);
+        return (n.t === 'd' ? 'drwxr-xr-x' : '-rw-r--r--') + ' 1 ma-user ma-user ' + String(sz).padStart(8) + '  ' + base(p) + (n.t === 'd' ? '/' : '');
+      }).join('\n');
+    }
+    return kids.map(function(p){ return base(p) + (S.fs[p].t === 'd' ? '/' : ''); }).join('  ');
+  }
+
+  function doTree(){
+    var lines = [S.cwd];
+    var me = this;
+    function walk(p, pre){
+      var kids = Object.keys(S.fs).filter(function(k){ return dirname(k) === p; }).sort();
+      kids.forEach(function(k, i){
+        var last = i === kids.length - 1;
+        lines.push(pre + (last ? '└── ' : '├── ') + base(k) + (S.fs[k].t === 'd' ? '/' : ''));
+        if(S.fs[k].t === 'd') walk(k, pre + (last ? '    ' : '│   '));
+      });
+    }
+    walk(S.cwd, '');
+    return lines.join('\n');
+  }
+
+  function doCd(arg){
+    if(!arg || arg === '~'){ S.cwd = '/home/ma-user'; return ''; }
+    var p = norm(arg, S.cwd);
+    if(!S.fs[p]) return 'cd: ' + arg + ': No such file or directory';
+    if(isFile(p)) return 'cd: ' + arg + ': Not a directory';
+    S.cwd = p;
+    return '';
+  }
+
+  function doCat(args){
+    if(!args.length) return 'cat: 缺少文件名';
+    return args.map(function(a){
+      var p = norm(a, S.cwd);
+      if(!S.fs[p]) return 'cat: ' + a + ': No such file or directory';
+      if(isDir(p)) return 'cat: ' + a + ': Is a directory';
+      return S.fs[p].c;
+    }).join('\n');
+  }
+
+  function doMkdir(args){
+    var rec = args.indexOf('-p') >= 0;
+    var names = args.filter(function(a){ return a.charAt(0) !== '-'; });
+    var errs = [];
+    names.forEach(function(n){
+      var p = norm(n, S.cwd);
+      if(S.fs[p]){ errs.push('mkdir: cannot create directory \'' + n + '\': File exists'); return; }
+      if(rec) chain(p).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+      else {
+        if(!isDir(dirname(p))){ errs.push('mkdir: cannot create directory \'' + n + '\': No such file or directory'); return; }
+        S.fs[p] = {t:'d'};
+      }
+    });
+    return errs.join('\n');
+  }
+
+  function doTouch(args){
+    args.filter(function(a){ return a.charAt(0) !== '-'; }).forEach(function(n){
+      var p = norm(n, S.cwd);
+      if(!S.fs[p]) S.fs[p] = {t:'f', c: ''};
+    });
+    return '';
+  }
+
+  function doRm(args){
+    var flags = args.filter(function(a){ return a.charAt(0) === '-'; }).join('');
+    var names = args.filter(function(a){ return a.charAt(0) !== '-'; });
+    if(!names.length) return 'rm: missing operand';
+    var errs = [];
+    names.forEach(function(n){
+      var p = norm(n, S.cwd);
+      if(!S.fs[p]){ if(flags.indexOf('f') < 0) errs.push('rm: cannot remove \'' + n + '\': No such file or directory'); return; }
+      if(isDir(p)){
+        if(flags.indexOf('r') < 0){ errs.push('rm: cannot remove \'' + n + '\': Is a directory'); return; }
+        Object.keys(S.fs).forEach(function(k){ if(k === p || k.indexOf(p + '/') === 0) delete S.fs[k]; });
+      } else delete S.fs[p];
+    });
+    return errs.join('\n');
+  }
+
+  function doMv(args){
+    var names = args.filter(function(a){ return a.charAt(0) !== '-'; });
+    if(names.length < 2) return 'mv: missing destination file operand';
+    var src = norm(names[0], S.cwd), dst = norm(names[1], S.cwd);
+    if(!S.fs[src]) return 'mv: cannot stat \'' + names[0] + '\': No such file or directory';
+    if(isDir(dst)) dst = dst.replace(/\/$/, '') + '/' + base(src);
+    if(!isDir(dirname(dst))) return 'mv: cannot move: No such file or directory';
+    S.fs[dst] = S.fs[src];
+    if(isDir(src)) Object.keys(S.fs).forEach(function(k){ if(k.indexOf(src + '/') === 0) { S.fs[dst + k.slice(src.length)] = S.fs[k]; delete S.fs[k]; } });
+    delete S.fs[src];
+    return '';
+  }
+
+  function doCp(args){
+    var names = args.filter(function(a){ return a.charAt(0) !== '-'; });
+    if(names.length < 2) return 'cp: missing destination file operand';
+    var src = norm(names[0], S.cwd), dst = norm(names[1], S.cwd);
+    if(!S.fs[src]) return 'cp: cannot stat \'' + names[0] + '\': No such file or directory';
+    if(isDir(dst)) dst = dst + '/' + base(src);
+    S.fs[dst] = {t: S.fs[src].t, c: S.fs[src].c || ''};
+    return '';
+  }
+
+  function doConda(args){
+    if(args[0] === 'activate'){
+      var e = args[1];
+      if(!e){ S.env = ''; return ''; }
+      S.env = e;
+      return 'INFO: activated conda environment "' + e + '"';
+    }
+    if(args[0] === 'create'){
+      return 'Collecting package metadata... done\nSolving environment: done\n#\n# To activate this environment, use\n#     $ conda activate ' + (args[args.length - 1] || 'env');
+    }
+    if(args[0] === 'env' || args[0] === 'info'){
+      return '# conda environments:\nbase                  *  /home/ma-user/miniforge3\nenv0                     /home/ma-user/miniforge3/envs/env0\nmindspore_pytorch_2.2    /home/ma-user/miniforge3/envs/mindspore_pytorch_2.2\npytorch_2.2.0            /home/ma-user/miniforge3/envs/pytorch_2.2.0';
+    }
+    return 'conda: 请使用 conda activate env1 / env0';
+  }
+
+  function npuTable(){
+    return [
+      'npu-smi info',
+      '+-------------------------------------------------------------------------------------------+',
+      '| npu-smi 23.0.rc3.7               Version: 23.0.rc3.7                                      |',
+      '+-------------------+-----------------+------------------------------------------------------+',
+      '| NPU   Name        | Health          | Power(W)  Temp(C)  Hugepages-Usage(page)             |',
+      '| Chip              | Bus-Id          | AICore(%) Memory-Usage(MB)  HBM-Usage(MB)            |',
+      '+===================+=================+======================================================+',
+      '| 0     910B3      | OK              | 96.3      41       0   / 0                           |',
+      '| 0                 | 0000:C1:00.0    | 87       0   / 0           48213 / 65536               |',
+      '+===================+=================+======================================================+',
+      '| 1     910B3      | OK              | 95.1      40       0   / 0                           |',
+      '| 0                 | 0000:C2:00.0    | 83       0   / 0           47880 / 65536               |',
+      '+===================+=================+======================================================+'
+    ].join('\n');
+  }
+
+  function doWatch(args){
+    var i = args.indexOf('info');
+    out(npuTable(), 'to-out');
+    out('（模拟：watch 已刷新 1 次；真实环境会每秒刷新，Ctrl+C 退出。AI Core 列有数字即训练在跑）', 'to-dim');
+    return;
+  }
+
+  function doHeadTail(c, args){
+    var f = args.filter(function(a){ return a.charAt(0) !== '-'; }).pop();
+    if(!f) return c + ': 缺少文件名';
+    var p = norm(f, S.cwd);
+    if(!S.fs[p]) return c + ': ' + f + ': No such file or directory';
+    var lines = (S.fs[p].c || '').split('\n');
+    return (c === 'head' ? lines.slice(0, 20) : lines.slice(-20)).join('\n');
+  }
+
+  function doGrep(args){
+    if(args.length < 2) return 'grep: 用法 grep 模式 文件';
+    var p = norm(args[args.length - 1], S.cwd);
+    if(!S.fs[p]) return 'grep: ' + args[args.length - 1] + ': No such file or directory';
+    var re;
+    try{ re = new RegExp(args[0]); }catch(e){ re = new RegExp(args[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); }
+    return (S.fs[p].c || '').split('\n').filter(function(l){ return re.test(l); }).join('\n');
+  }
+
+  /* ---------- python / bash 模拟 ---------- */
+  /* 注意：源码里不能出现字面的 script 开闭标签，否则会破坏外层 HTML 解析 */
+  var TAG_SCRIPT_OPEN = '<' + 'script';
+  var TAG_SCRIPT_CLOSE = '<' + '/' + 'script>';
+  var RE_SCRIPT_BLOCK = new RegExp('<' + 'script[\\s\\S]*?<' + '\\/' + 'script>', 'gi');
+
+  function findTodo(text){
+    /* v9.26：只认真正的占位标记。之前把任意 "# TODO" 注释都当占位，
+       导致 5.5 的 sample_t2v.py（真实脚本里本就有 TODO 注释）永远报 NameError */
+    return /=====\s*(?:to\s*do|请补全|待补全)\s*=====|^\s*#\s*请补全以下代码|^\s*#\s*在此处补全/m.test(text || '');
+  }
+
+  function doPython(args){
+    var f = args.filter(function(a){ return a.charAt(0) !== '-'; })[0];
+    if(!f) return out('Python 3.9.11 (main, MindFormers 环境)\n>>> （交互模式已省略）', 'to-dim');
+    if(f === '-c'){ return out('（-c 内联代码已执行）', 'to-dim'); }
+    var p = norm(f, S.cwd);
+    if(!isFile(p)){
+      return out("python: can't open file '" + f + "': [Errno 2] No such file or directory", 'to-err');
+    }
+    var need = (S.item.term && S.item.term.needEnv) || '';
+    if(need && S.env !== need){
+      out('Traceback (most recent call last):', 'to-err');
+      out('  File "' + f + '", line 1, in <module>', 'to-err');
+      out("ModuleNotFoundError: No module named 'mindformers'", 'to-err');
+      out('提示：未在 conda 环境中运行。先执行 conda activate ' + need, 'to-warn');
+      return;
+    }
+    var code = S.fs[p].c || '';
+    if(findTodo(code)){
+      /* v9.26：直接指出哪个文件第几行没补完，别只丢一句 NameError */
+      var _tl = 0, _tx = '';
+      String(code).split('\n').some(function(l, i){
+        if(/=====\s*to\s*do\s*=====|^\s*#\s*请补全|#\s*to\s*do/i.test(l)){ _tl = i + 1; _tx = l.trim(); return true; }
+        return false;
+      });
+      out('Traceback (most recent call last):', 'to-err');
+      out('  File "' + f + '", line ' + (_tl || 1) + ', in <module>', 'to-err');
+      out("NameError: name 'ckpt_list' is not defined", 'to-err');
+      out('原因：' + f + ' 第 ' + (_tl || 1) + ' 行还是占位代码 → ' + _tx, 'to-warn');
+      out('提示：vim ' + f + ' 跳到该行把占位补成真实代码，:wq 保存后再执行。', 'to-warn');
+      return;
+    }
+    // 2.1 特例：真实执行清洗逻辑
+    if(/preprocess\.py$/.test(f) && /preprossion|preprocess/.test(S.cwd)){
+      return out(runPreprocess(p), 'to-out');
+    }
+    // 脚本类型化回显
+    var name = base(f);
+    var ms = args.join(' ');
+    if(/transform_ckpt\.py$/.test(name)){
+      var _dst = (ms.match(/--dst_ckpt_dir\s+(\S+)/) || [])[1];
+      var _src = (ms.match(/--src_ckpt_dir\s+(\S+)/) || [])[1] || '-';
+      out('[INFO] transform_ckpt: ' + _src + ' -> ' + (_dst || '-'), 'to-dim');
+      if(_dst){
+        var _d0 = norm(_dst, S.cwd), _d1 = norm(_d0 + '/rank_0', '/');
+        S.fs[_d0] = { t: 'd' }; S.fs[_d1] = { t: 'd' };
+        S.fs[_d1 + '/rank_0.ckpt'] = { t: 'f', c: '(mindspore ckpt · 二进制)', sz: 14700000000 };
+        out('[INFO] write ' + _d1 + '/rank_0.ckpt  (14.7GB)', 'to-dim');
+      }
+      out('transform done', 'to-ok');
+      return;
+    }
+    if(/convert_weight\.py$/.test(name)){
+      out('[INFO] loading torch checkpoint ...', 'to-dim');
+      out('[INFO] converting W_pack -> wq/wk/wv/...', 'to-dim');
+      out('[INFO] save mindspore ckpt -> ' + (ms.match(/--mindspore_ckpt_path\s+(\S+)/) || [])[1], 'to-dim');
+      var _mp = (ms.match(/--mindspore_ckpt_path\s+(\S+)/) || [])[1];
+      if(_mp){
+        var _pf = norm(_mp, S.cwd);
+        chain(dirname(_pf)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = { t: 'd' }; });
+        S.fs[_pf] = { t: 'f', c: '(mindspore ckpt · 二进制)', sz: 14000000000 };
+        out('[INFO] save -> ' + _mp + '  (14.0GB)', 'to-dim');
+      }
+      out('convert done, total params = 7.0B', 'to-ok');
+      return;
+    }
+    if(/^run_(baichuan2|internlm)/.test(name)){
+      out('[INFO] config loaded: ' + (ms.match(/--config\s+(\S+)/) || [])[1], 'to-dim');
+      out('[INFO] build network ... max_device_memory=59GB', 'to-dim');
+      out('[INFO] dataset: ' + ((ms.match(/--train_dataset\s+(\S+)/) || [])[1] || '-'), 'to-dim');
+      out('[INFO] epoch 1/1  step 1/20  loss 2.314', 'to-dim');
+      out('[INFO] epoch 1/1  step 20/20  loss 1.872  lr 2e-05', 'to-dim');
+      out('[INFO] training completed, cost 3m21s', 'to-ok');
+      out('（另开窗口执行 watch -n1 npu-smi info 观察 AI Core 利用率）', 'to-warn');
+      return;
+    }
+    if(/t2v|sample_t2v/.test(name)){
+      out('[INFO] loading Open-Sora-Plan v1.0.0 ...', 'to-dim');
+      out('[INFO] text encoder: t5-v1_1-xxl', 'to-dim');
+      out('Sampling: 100%|██████████████████████| 250/250 [02:41<00:00, 1.55it/s]', 'to-ok');
+      var _sv = norm('./sample_videos/prompt_list_0', S.cwd);
+      chain(_sv).forEach(function(x){ if(!S.fs[x]) S.fs[x] = { t: 'd' }; });
+      S.fs[_sv + '/000000.gif'] = { t: 'f', c: '(gif · 二进制)', sz: 5242880 };
+      out('Saved: ./sample_videos/prompt_list_0/000000.gif', 'to-ok');
+      return;
+    }
+    if(/preprocess/.test(name)){
+      out('[INFO] processing dataset ...', 'to-dim');
+      out('[INFO] write mindrecord done', 'to-ok');
+      return;
+    }
+    out('[INFO] running ' + name + ' ... done', 'to-ok');
+  }
+
+  /* 2.1：按用户脚本实际执行 HTML 清洗（与 Python 逻辑等价） */
+  function runPreprocess(p){
+    var code = S.fs[p].c || '';
+    var srcP = null;
+    var m = code.match(/open\(\s*['"]([^'"]+)['"]/);
+    if(m) srcP = norm(m[1], S.cwd);
+    if(!srcP || !isFile(srcP)){
+      return 'FileNotFoundError: [Errno 2] No such file or directory: \'' + (m ? m[1] : 'a.txt') + '\'';
+    }
+    var content = S.fs[srcP].c;
+    var hasScript = new RegExp("re\\.sub\\(\\s*r?['\"]" + TAG_SCRIPT_OPEN, 'i').test(code);
+    var hasCode = /re\.sub\(\s*r?['"]<code/i.test(code);
+    var hasStyle = /re\.sub\(\s*r?['"]<style/i.test(code);
+    var hasTag = /re\.sub\(\s*r?['"]<\.\*\?>['"]/i.test(code) || /re\.sub\(\s*r?['"][^'"]*<\.\*\?>[^'"]*['"]/i.test(code);
+    if(!hasTag){
+      return 'NameError / 结果异常：没有找到去标签的正则 re.sub(r\'<.*?>\', \'\', ...)，请检查第 5 条。';
+    }
+    var s = content;
+    if(hasScript) s = s.replace(RE_SCRIPT_BLOCK, '');
+    if(hasCode) s = s.replace(/<code[\s\S]*?<\/code>/gi, '');
+    if(hasStyle) s = s.replace(/<style[\s\S]*?<\/style>/gi, '');
+    s = s.replace(/<[^>]*>/g, '');
+    s = s.split(/\s+/).join('');
+    s = s.replace(/[^\w\u4e00-\u9fa5\s]/g, '');
+    return s;
+  }
+
+  function doBash(args){
+    var f = args.filter(function(a){ return a.charAt(0) !== '-'; })[0];
+    if(!f) return out('bash: 缺少脚本名', 'to-err');
+    var p = norm(f, S.cwd);
+    if(!isFile(p)) return out('bash: ' + f + ': No such file or directory', 'to-err');
+    var name = base(p);
+
+    if(name === 'msrun_launcher.sh'){
+      var logp = norm('output/msrun_log/worker_0.log', S.cwd);
+      chain(dirname(logp)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+      var lc = S.fs[p].c || '';
+      var strat = /only_save_strategy:\s*True/.test((S.fs[norm('finetune_baichuan2_7b_lora.yaml', S.cwd)] || {}).c || '');
+      var body = strat
+        ? '[INFO] only_save_strategy=True, only dump strategy, skip training\n[INFO] save strategy -> output/strategy/ckpt_strategy_rank_0.ckpt\n[INFO] msrun finished (0.8s)'
+        : '[INFO] epoch 1/1 step 1/100 loss 2.31\n[INFO] epoch 1/1 step 100/100 loss 1.86\n[INFO] save checkpoint -> output/checkpoint\n[INFO] msrun finished, 2 workers, cost 6m12s';
+      S.fs[logp] = {t:'f', c: body};
+      var sp = norm('output/strategy/ckpt_strategy_rank_0.ckpt', S.cwd);
+      if(strat){ chain(dirname(sp)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; }); S.fs[sp] = {t:'f', c: '(strategy)'}; }
+      else {
+        /* v9.26：正式微调跑完后真实生成 checkpoint_network/rank_* 与正常日志 */
+        [0, 1].forEach(function(r){
+          var d = norm('output/checkpoint_network/rank_' + r, S.cwd);
+          chain(d).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+          S.fs[d + '/rank_' + r + '.ckpt'] = {t:'f', c: '(ckpt · 二进制)', sz: 340000000};
+        });
+        var lp = norm('output/log/rank_0/info.log', S.cwd);
+        chain(dirname(lp)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+        S.fs[lp] = {t:'f', c: '[INFO] 2026-12-10 build_context finished\n[INFO] epoch: 1, step: 1/100, loss: 2.31\n[INFO] epoch: 1, step: 100/100, loss: 1.86\n[INFO] save checkpoint -> output/checkpoint_network/rank_0, rank_1\n[INFO] training finished, cost 6m12s'};
+      }
+      return out('msrun: launch 2 workers in background\n后台运行中，查看日志： cat output/msrun_log/worker_0.log', 'to-ok');
+    }
+
+    if(name === 'train.sh'){
+      var mainp = norm('main_without_tokenizer.py', S.cwd);
+      var mainc = (S.fs[mainp] || {}).c || '';
+      if(!/import\s+torch_npu/.test(mainc) || !/transfer_to_npu/.test(mainc)){
+        return out('OSError: libascendcl.so: cannot open shared object file: No such file or directory\n提示：main_without_tokenizer.py 还没加 torch_npu 适配代码', 'to-err');
+      }
+      var shc = S.fs[p].c || '';
+      if(!/source\s+env_npu\.sh/.test(shc)){
+        return out('torchrun: command not found\n提示：train.sh 里缺少 source env_npu.sh', 'to-err');
+      }
+      out('[INFO] torchrun: 1 process', 'to-dim');
+      out('[INFO] trainable params: 4,194,304 || all params: 6,247,430,144', 'to-dim');
+      out('[INFO] step 10/10 loss 1.204', 'to-dim');
+      out('train finished. （另开窗口 watch -n1 npu-smi info 看 AI Core）', 'to-ok');
+      return;
+    }
+
+    if(/convert_all\.sh$/.test(name)){
+      var sh = S.fs[p].c || '';
+      if(!/pytorch_model-00002-of-00002\.bin/.test(sh)){
+        return out('FileNotFoundError: ./t5-v1_1-xxl/pytorch_model-00002-of-00002.bin\n提示：convert_all.sh 还缺第二个分片', 'to-err');
+      }
+      out('[INFO] convert t5 shard 1/2 ... done', 'to-dim');
+      out('[INFO] convert t5 shard 2/2 ... done', 'to-ok');
+      out('convert_all.sh finished', 'to-ok');
+      return;
+    }
+    out('INFO: ' + name + ' executed', 'to-ok');
+  }
+
+  /* ---------- Tab 补全 ---------- */
+  function complete(){
+    var inp = S.el.cmd;
+    var val = inp.textContent || '';
+    var pos = caretPos(inp);
+    var head = val.slice(0, pos);
+    var m = head.match(/(^|[\s])([^\s]*)$/);
+    var tok = m ? m[2] : '';
+    var isCmdPos = !/\S/.test(head.slice(0, head.length - tok.length));
+    var pool = [], prefLen = 0;
+
+    if(isCmdPos){
+      pool = CMDS.slice();
+      // python 文件也可直接执行（python 文件名）
+    } else {
+      var slash = tok.lastIndexOf('/');
+      var dirPart = slash >= 0 ? tok.slice(0, slash + 1) : '';
+      var basePart = slash >= 0 ? tok.slice(slash + 1) : tok;
+      var dirAbs = norm(dirPart || '.', S.cwd);
+      if(isFile(dirAbs)) return false;
+      var kids = Object.keys(S.fs).filter(function(k){ return dirname(k) === dirAbs; })
+        .map(function(k){ return base(k) + (S.fs[k].t === 'd' ? '/' : ''); }).sort();
+      pool = kids.map(function(x){ return dirPart + x; });
+      // 第二个词位置：合并子命令 / 常用参数
+      var words = head.trim().split(/\s+/);
+      if(words.length <= 2 && !dirPart){
+        var subs = SUBS[words[0]] || [];
+        pool = pool.concat(subs);
+      }
+    }
+
+    var hits = pool.filter(function(x){ return x.indexOf(tok) === 0; });
+    if(!hits.length){
+      S.el.sug.hidden = true;
+      out('（没有可补全的项）', 'to-dim');
+      return true;   // 阻止默认 tab
+    }
+    var common = hits.length === 1 ? hits[0] : commonPrefix(hits);
+    if(common.length > tok.length){
+      var nv = val.slice(0, pos - tok.length) + common + val.slice(pos);
+      inp.textContent = nv;
+      var np = pos - tok.length + common.length;
+      setCaret(inp, np);
+      if(hits.length === 1){
+        S.el.sug.hidden = true;
+        return true;
+      }
+    }
+    // 多个候选项：列出
+    var box = S.el.sug;
+    box.hidden = false;
+    box.innerHTML = hits.slice(0, 40).map(function(x){ return '<b>' + esc(x) + '</b>'; }).join('') +
+      (hits.length > 40 ? '<span>…共 ' + hits.length + ' 项</span>' : '');
+    return true;
+  }
+  function commonPrefix(arr){
+    if(!arr.length) return '';
+    var p = arr[0];
+    for(var i = 1; i < arr.length; i++){
+      var j = 0;
+      while(j < p.length && j < arr[i].length && p.charAt(j) === arr[i].charAt(j)) j++;
+      p = p.slice(0, j);
+    }
+    return p;
+  }
+
+  /* ---------- vim (v9.2) ---------- */
+  function vimOpen(arg){
+    /* 打开 vim 前先让终端命令框失焦，避免按键/输入落到 shell */
+    if(!arg) return out('vim: 需要文件名', 'to-err');
+    var p = norm(arg, S.cwd);
+    if(isDir(p)) return out('vim: ' + arg + ': Is a directory', 'to-err');
+    var existed = !!S.fs[p];
+    var content = existed ? String(S.fs[p].c) : '';
+    S.vim = {
+      path: p, existed: existed, lines: content.split('\n'), row: 0, col: 0,
+      mode: 'normal', num: '', op: '', reg: '', regLine: false, undo: [], redo: [],
+      search: null, dirty: false, anchor: {r: 0, c: 0}
+    };
+    if(!existed || !S.vim.lines.length) S.vim.lines = [''];
+    S.el.vimName.textContent = arg;
+    S.el.vim.classList.add('on');
+    if(S.el.term) S.el.term.classList.add('vim-on');
+    try{ S.el.cmd.setAttribute('contenteditable', 'false'); }catch(e){}
+    S.el.vimTa.value = S.vim.lines.join('\n');
+    vimMsg('');
+    setMode('normal');
+    renderVim();
+    try{ S.el.vimTa.focus({ preventScroll: true }); }catch(e){ S.el.vimTa.focus(); }
+  }
+
+  function vimClose(){
+    S.el.vim.classList.remove('on');
+    S.el.vimCmdbar.classList.remove('on');
+    vimMsg('');
+    if(S.el.term) S.el.term.classList.remove('vim-on');
+    try{ S.el.cmd.setAttribute('contenteditable', 'true'); }catch(e){}
+    S.vim = null;
+    S.el.cmd.focus();
+    try{ setCaret(S.el.cmd, (S.el.cmd.textContent || '').length); }catch(e){}
+  }
+
+  function setMode(m){
+    var v = S.vim; if(!v) return;
+    v.mode = m;
+    var md = S.el.vimMode;
+    md.className = 'md' + (m === 'insert' ? ' insert' : (m === 'visual' ? ' visual' : (m === 'command' ? ' command' : '')));
+    md.textContent = m === 'insert' ? 'INSERT' : (m === 'visual' ? 'VISUAL' : (m === 'command' ? 'cmd' : 'normal'));
+    S.el.vimTa.readOnly = (m !== 'insert');
+    S.el.vimTa.classList.toggle('noclick', m !== 'insert');
+  }
+
+  function vimSyncFromTa(){
+    var v = S.vim; if(!v) return;
+    var val = S.el.vimTa.value;
+    v.lines = val.split('\n');
+    var pos = S.el.vimTa.selectionStart;
+    var head = val.slice(0, pos);
+    v.row = (head.match(/\n/g) || []).length;
+    v.col = pos - head.lastIndexOf('\n') - 1;
+    if(v.row >= v.lines.length) v.row = v.lines.length - 1;
+    if(v.row < 0) v.row = 0;
+    if(v.col > v.lines[v.row].length) v.col = v.lines[v.row].length;
+    if(v.col < 0) v.col = 0;
+  }
+
+  function vimPos(){
+    var v = S.vim, pos = 0;
+    for(var i = 0; i < v.row; i++) pos += v.lines[i].length + 1;
+    return pos + Math.min(v.col, v.lines[v.row].length);
+  }
+
+  function vimCaret(){
+    var v = S.vim; if(!v) return;
+    if(v.mode === 'insert' || v.mode === 'command'){ return; }   /* 输入/命令栏模式不抢焦点 */
+    var ta = S.el.vimTa, pos = vimPos();
+    var end = (v.mode === 'visual') ? vimPosOf(v.anchor) : pos;
+    var a = Math.min(pos, end), b = Math.min(Math.max(pos, end) + 1, ta.value.length);
+    ta.setSelectionRange(a, Math.max(b, a + (v.mode === 'visual' ? 0 : 1)));
+    try{ ta.focus({ preventScroll: true }); }catch(e){ ta.focus(); }
+  }
+
+  function vimPosOf(rc){
+    var v = S.vim, pos = 0;
+    for(var i = 0; i < rc.r; i++) pos += v.lines[i].length + 1;
+    return pos + Math.min(rc.c, v.lines[rc.r].length);
+  }
+
+  /* v9.26：记录 vim 操作，供「答案里的按键步骤」校验（dG/dd/x/:wq …） */
+  function vk(k){
+    var v = S.vim; if(!v) return;
+    if(!S.keyLog) S.keyLog = [];
+    S.keyLog.push({ p: v.path, k: k });
+  }
+
+  function vimSnap(){
+    var v = S.vim;
+    v.undo.push(v.lines.join('\n'));
+    if(v.undo.length > 80) v.undo.shift();
+    v.redo = [];
+  }
+
+  function vimSetLines(arr, keepRow){
+    var v = S.vim;
+    v.lines = arr.length ? arr : [''];
+    if(keepRow !== false){
+      if(v.row >= v.lines.length) v.row = v.lines.length - 1;
+      if(v.col > v.lines[v.row].length) v.col = v.lines[v.row].length;
+    }
+    v.dirty = true;
+    renderVim();
+  }
+
+  function vimWrite(){
+    var v = S.vim;
+    if(!isDir(dirname(v.path))) chain(dirname(v.path)).forEach(function(x){ if(!S.fs[x]) S.fs[x] = {t:'d'}; });
+    S.fs[v.path] = {t:'f', c: v.lines.join('\n')};
+    /* v9.26：保存每次 :w 的内容快照，同一文件分多次改（先 True 后 False）也能逐条校验 */
+    S.fileLog.push({ p: v.path, c: v.lines.join('\n') });
+    if(S.fileLog.length > 60) S.fileLog.shift();
+    v.dirty = false; v.existed = true;
+    vimMsg('"' + base(v.path) + '" ' + v.lines.length + 'L written', 'ok');
+    renderVim();
+    if(S.item && S.el && S.el.check && S.el.check.classList.contains('on')){ try{ check(S.item, true); }catch(e){} }
+
+  }
+
+  function renderVim(){
+    var v = S.vim; if(!v) return;
+    if(S.el.vimTa.value !== v.lines.join('\n')) S.el.vimTa.value = v.lines.join('\n');
+    var g = [];
+    for(var i = 0; i < v.lines.length; i++){
+      g.push(i === v.row ? '<span class="cur">' + (i + 1) + '</span>' : (i + 1));
+    }
+    S.el.vimGutter.innerHTML = g.join('\n');
+    S.el.vimPos.textContent = (v.row + 1) + ',' + (v.col + 1);
+    S.el.vimDirty.textContent = v.dirty ? '● 未保存' : '';
+    S.el.vimDirty.style.color = v.dirty ? '#f0c674' : '#6b7c8f';
+    if(v.mode !== 'insert'){ vimCaret(); vimScrollToCursor(); }
+    S.el.vimGutter.scrollTop = S.el.vimTa.scrollTop;
+  }
+
+  function 
