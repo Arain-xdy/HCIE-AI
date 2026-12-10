@@ -5920,4 +5920,653 @@ var LAB = (function(){
       if(e.key === 'Enter'){ e.preventDefault(); var c = E.vimCmdIn.value; E.vimCmdIn.value = ''; vimRunCmd(c); }
       else if(e.key === 'Escape'){ e.preventDefault(); E.vimCmdIn.value = ''; vimExitCmd(); }
     });
-  
+    E.hintBtn.addEventListener('click', function(){
+      E.hint.hidden = !E.hint.hidden;
+      E.hintBtn.textContent = E.hint.hidden ? '💡 提示' : '🙈 收起提示';
+    });
+  }
+
+  /* ---------- 对外 ---------- */
+  return {
+    render: render,
+    check: check,
+    exec: exec,
+    vimOpen: vimOpen,
+    planOf: planOf,
+    ansOf: ansOf,
+    clearCache: function(){
+      cache = {};
+      if(S.item && S.item.term){ S._forceFresh = true; load(S.item); }
+      try{ E.check.classList.remove('on'); }catch(e){}
+    },
+    reset: function(){
+      if(!S.item || !S.item.term) return;
+      try{ delete cache[S.item.id]; }catch(e){}
+      S._forceFresh = true;
+      load(S.item);
+      try{ E.check.classList.remove('on'); }catch(e){}
+      try{ E.hint.hidden = true; E.hintBtn.textContent = '💡 提示'; }catch(e){}
+      toast('终端已重置到本题初始状态');
+    },
+    _state: S
+  };
+})();
+
+/* ================= /LAB-MODULE JS ================= */
+
+/* ================= 本地截图库（IndexedDB · 不参与上传/导出） ================= */
+var SHOT = (function(){
+  var DB = null, box = null, curItem = null, urls = [];
+
+  function open(){
+    return new Promise(function(res){
+      if(DB) return res(DB);
+      if(!window.indexedDB) return res(null);
+      var r;
+      try{ r = indexedDB.open('hcai-shots', 1); }catch(e){ return res(null); }
+      r.onupgradeneeded = function(e){
+        var d = e.target.result;
+        if(!d.objectStoreNames.contains('shots')) d.createObjectStore('shots', { keyPath: 'id' });
+      };
+      r.onsuccess = function(){ DB = r.result; res(DB); };
+      r.onerror = function(){ res(null); };
+    });
+  }
+
+  function read(it){
+    return open().then(function(d){
+      if(!d) return [];
+      return new Promise(function(res){
+        var q = d.transaction('shots', 'readonly').objectStore('shots').get(String(it.id));
+        q.onsuccess = function(){ res((q.result && q.result.shots) || []); };
+        q.onerror = function(){ res([]); };
+      });
+    });
+  }
+
+  function write(it, shots){
+    return open().then(function(d){
+      if(!d) return;
+      d.transaction('shots', 'readwrite').objectStore('shots').put({ id: String(it.id), shots: shots });
+    });
+  }
+
+  /* 压缩：最长边 1400，jpeg 0.75，避免 IndexedDB 膨胀 */
+  function shrink(file){
+    return new Promise(function(res){
+      var fr = new FileReader();
+      fr.onload = function(){
+        var img = new Image();
+        img.onload = function(){
+          var w = img.width, h = img.height, m = Math.max(w, h), k = m > 1400 ? 1400 / m : 1;
+          var cv = document.createElement('canvas');
+          cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          try{ cv.toBlob(function(b){ res(b || file); }, 'image/jpeg', .75); }catch(e){ res(file); }
+        };
+        img.onerror = function(){ res(file); };
+        img.src = fr.result;
+      };
+      fr.onerror = function(){ res(file); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function paint(){
+    if(!box) return;
+    urls.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
+    urls = [];
+    if(!curItem){ box.innerHTML = ''; box.hidden = true; return; }
+    box.hidden = false;
+    read(curItem).then(function(shots){
+      var pre = (curItem.no || curItem.id);
+      var h = '<div class="sh-hd">截图库 · 已有 <b>' + shots.length + '</b> 张 · 编号 ' + esc(pre) + '-1…' +
+        ' · 粘贴(Ctrl+V) / 拖入图片即自动编号存档（仅本机，不上传）</div>';
+      if(shots.length){
+        h += '<div class="sh-grid">';
+        shots.forEach(function(sh, i){
+          var u; try{ u = URL.createObjectURL(sh.blob); urls.push(u); }catch(e){ u = ''; }
+          h += '<figure><img data-u="' + u + '" src="' + u + '" alt="shot"><figcaption>' + esc(pre) + '-' + (i + 1) + '</figcaption>' +
+               '<button class="sh-del" data-i="' + i + '">删</button></figure>';
+        });
+        h += '</div>';
+      }
+      box.innerHTML = h;
+      box.querySelectorAll('.sh-del').forEach(function(b){
+        b.onclick = function(){
+          var i = +b.dataset.i;
+          read(curItem).then(function(shots){
+            shots.splice(i, 1);
+            return write(curItem, shots).then(paint);
+          });
+        };
+      });
+      box.querySelectorAll('img').forEach(function(im){
+        im.onclick = function(){ zoom(im.dataset.u); };
+      });
+    });
+  }
+
+  function addFile(f){
+    if(!curItem || !f) return;
+    if(!/^image\//.test(f.type || '')) { toast('只支持图片文件'); return; }
+    shrink(f).then(function(blob){
+      read(curItem).then(function(shots){
+        if(shots.length >= 30) return toast('本题截图已达 30 张上限');
+        shots.push({ blob: blob, ts: Date.now() });
+        write(curItem, shots).then(function(){ paint(); toast('已添加截图 ' + (curItem.no || curItem.id) + '-' + shots.length); });
+      });
+    });
+  }
+
+  function zoom(u){
+    if(!u) return;
+    var z = document.getElementById('shZoom');
+    if(!z){
+      z = document.createElement('div'); z.id = 'shZoom';
+      z.innerHTML = '<img alt="zoom">';
+      document.body.appendChild(z);
+      z.onclick = function(){ z.classList.remove('on'); };
+    }
+    z.querySelector('img').src = u;
+    z.classList.add('on');
+  }
+
+  function mount(){
+    box = document.getElementById('labShots');
+    if(!box || box._bind) return;
+    box._bind = true;
+    box.addEventListener('dragover', function(e){ e.preventDefault(); box.classList.add('on-drag'); });
+    box.addEventListener('dragleave', function(){ box.classList.remove('on-drag'); });
+    box.addEventListener('drop', function(e){
+      e.preventDefault(); box.classList.remove('on-drag');
+      var fs = e.dataTransfer && e.dataTransfer.files;
+      for(var i = 0; fs && i < fs.length; i++) addFile(fs[i]);
+    });
+  }
+
+  document.addEventListener('paste', function(e){
+    if(!curItem) return;
+    var t = e.target;
+    if(t && (t.tagName === 'TEXTAREA' || t.isContentEditable)) return;   /* 别抢答案/终端里的文字粘贴 */
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for(var i = 0; i < items.length; i++){
+      if(items[i].type && items[i].type.indexOf('image/') === 0){
+        var f = items[i].getAsFile();
+        if(f){ e.preventDefault(); addFile(f); return; }
+      }
+    }
+  });
+
+  return {
+    mount: mount,
+    reload: function(item){
+      curItem = (item && isLabBank && isLabBank()) ? item : null;
+      mount();
+      paint();
+    },
+    addDataURL: function(url, name){
+      if(!curItem) return Promise.resolve(false);
+      return fetch(url).then(function(r){ return r.blob(); }).then(function(b){
+        return shrink(new File([b], name || 'shot.png', { type: b.type || 'image/png' }));
+      }).then(function(blob){
+        return read(curItem).then(function(shots){
+          shots.push({ blob: blob, ts: Date.now() });
+          return write(curItem, shots).then(function(){ paint(); return true; });
+        });
+      });
+    }
+  };
+})();
+
+/* ================= 绑定 ================= */
+function bind(){
+  document.getElementById('inp').addEventListener('input', e=>{
+    state.draft[pk(DATA[cur].id)] = e.target.value;
+    save();
+    // 修改后旧比对结果视为过期
+    const dw = document.getElementById('diffWrap');
+    if(dw.style.display !== 'none') dw.style.opacity = .4;
+  });
+  document.getElementById('inp').addEventListener('keydown', e=>{
+    if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); check(); }
+  });
+
+  /* v9.13：实验题库也支持 Ctrl+Enter 提交检查（与真题题库一致）
+     捕获阶段拦下，避免终端把 Ctrl+Enter 当成回车执行空命令 */
+  document.addEventListener('keydown', function(e){
+    if(!((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.keyCode === 13))) return;
+    if(typeof isLabBank !== 'function' || !isLabBank()) return;
+    var ae = document.activeElement;
+    if(ae && ae.id === 'lcEditBox') return;                 /* 答案编辑器内另有保存快捷键 */
+    if(ae && ae.closest && ae.closest('#drawer')) return;   /* 题库编辑器不拦截 */
+    e.preventDefault();
+    e.stopPropagation();
+    check();
+  }, true);
+
+  document.getElementById('btnCheck').onclick = check;
+  document.getElementById('btnClear').onclick = ()=>{
+    /* 实验题库：清除 = 重置终端 + 清掉本题草稿（原先只清 #inp，实验视图里没有该框，点击无效） */
+    if(typeof isLabBank === 'function' && isLabBank() && typeof LAB !== 'undefined' && LAB){
+      /* 有终端的题：重置终端；无终端的题（如 5.4）：也要清空答案框 */
+      if(LAB._state && LAB._state.item && LAB._state.item.term && LAB.reset) LAB.reset();
+      var _inp = document.getElementById('inp');
+      if(_inp){ _inp.value = ''; _inp.className = ''; }
+      var _eb = document.getElementById('lcEditBox');
+      if(_eb) _eb.value = '';
+      try{ state.draft[pk(DATA[cur].id)] = ''; save(); }catch(e){}
+      var _fb = document.getElementById('fb'); if(_fb) _fb.className = 'fb';
+      try{ hideDiff(); }catch(e){}
+      if(_inp) _inp.focus();
+      return;
+    }
+    const inp = document.getElementById('inp');
+    if(!inp) return;
+    inp.value = ''; inp.className = '';
+    state.draft[pk(DATA[cur].id)] = ''; save();
+    document.getElementById('fb').className = 'fb';
+    hideDiff();
+    inp.focus();
+  };
+  document.getElementById('btnToggle').onclick = ()=>toggleAns();
+  document.getElementById('ansBox').onclick = ()=>{ if(document.getElementById('ansBox').classList.contains('hide')) toggleAns(true); };
+  document.getElementById('btnPrev').onclick = prev;
+  document.getElementById('btnNext').onclick = next;
+  document.getElementById('btnOk').onclick = ()=>mark('ok');
+  document.getElementById('btnBad').onclick = ()=>mark('bad');
+  document.getElementById('btnBackPractice').onclick = ()=>goPractice(cur);
+
+  // 统计卡 → 筛选列表
+  document.querySelectorAll('.stat').forEach(btn=>{
+    btn.onclick = ()=>{
+      const k = btn.dataset.k;
+      filter = ({total:'all', todo:'todo', ok:'ok', bad:'bad', due:'due'})[k] || 'all';
+      renderList();
+    };
+  });
+
+  // 搜索
+  document.getElementById('search').addEventListener('input', e=>{
+    kw = e.target.value.trim();
+    if(kw){
+      if(view !== 'list'){ filter = 'all'; renderList(); }
+      else renderList();
+    } else if(view === 'list'){
+      renderList();
+    }
+  });
+
+  // 主题
+  document.getElementById('btnTheme').onclick = ()=>{
+    const dark = document.body.dataset.theme === 'dark';
+    document.body.dataset.theme = dark ? '' : 'dark';
+    document.getElementById('btnTheme').textContent = dark ? '🌙' : '☀️';
+    try{ localStorage.setItem(KEY + '-theme', dark ? '' : 'dark'); }catch(e){}
+  };
+  try{
+    if(localStorage.getItem(KEY + '-theme') === 'dark'){
+      document.body.dataset.theme = 'dark';
+      document.getElementById('btnTheme').textContent = '☀️';
+    }
+  }catch(e){}
+
+  // 题库编辑（MD 按钮）
+  document.getElementById('btnMd').onclick = openDrawer;
+  document.getElementById('btnDwClose').onclick = closeDrawer;
+  document.getElementById('dwItems').onclick = e=>{
+    const d = e.target.closest('.dw-it');
+    if(d) edGoto(Number(d.dataset.i));
+  };
+  document.getElementById('dwSearch').addEventListener('input', e=>{
+    ED.kw = e.target.value.trim(); renderDwList();
+  });
+  document.getElementById('btnDwAdd').onclick = edAdd;
+  document.getElementById('btnEDel').onclick = edDel;
+  document.getElementById('btnEGoto').onclick = ()=>{
+    edGoto(ED.idx);
+    closeDrawer();
+  };
+  ['eNo', 'eTitle', 'eBody', 'eAns', 'eHint'].forEach(id=>{
+    document.getElementById(id).addEventListener('input', applyEdit);
+  });
+  document.getElementById('eCh').addEventListener('change', e=>{
+    const it = DATA[ED.idx]; if(!it) return;
+    if(e.target.value === '__new'){
+      const name = prompt('新章节名称，例如：第6章 大模型应用');
+      if(!name){ e.target.value = String(it.chapter); return; }
+      const ids = Object.keys(CH_NAMES).map(Number);
+      const nid = (ids.length ? Math.max.apply(null, ids) : 0) + 1;
+      CH_NAMES[nid] = name;
+      fillChSel();
+      e.target.value = String(nid);
+    }
+    applyEdit();
+  });
+  function flushEdits(){ clearTimeout(edTimer); try{ saveBank(true); }catch(e){} }
+  document.getElementById('btnDwExport').onclick = ()=>{
+    flushEdits();
+    download('index.html', buildPageHTML());
+    toast('已导出 index.html（真题 + 实验题库已内联；实验终端文件首开仍需联网加载种子）');
+  };
+  document.getElementById('btnDwJson').onclick = ()=>{
+    flushEdits();
+    const b = curBank();
+    if(!b){ toast('没有当前题库'); return; }
+    const path = bankFileFor(b);
+    const name = path.replace(/\.gz$/, '');
+    download(name, bankPayloadOne(b), 'application/json');
+    toast('已导出 ' + name + '（【' + b.name + '】· ' + (b.items || []).length
+      + ' 题' + (b.kind === 'lab' || b.id === 'lab' ? '，差集压缩，可直接替换云端同名文件' : '') + '）');
+  };
+  document.getElementById('btnDwImport').onclick = ()=>document.getElementById('dwFile').click();
+  document.getElementById('dwFile').onchange = e=>{
+    const f = e.target.files[0];
+    if(!f) return;
+    const isGz = /\.gz$/i.test(f.name);
+    const rd = new FileReader();
+    rd.onload = async ()=>{
+      try{
+        let text = rd.result;
+        if(isGz){
+          if(typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持解压 .gz');
+          text = await new Response(new Blob([rd.result]).stream()
+            .pipeThrough(new DecompressionStream('gzip'))).text();
+        }
+        const o = JSON.parse(text);
+        if(Array.isArray(o)){
+          const cb = curBank();
+          if(!cb) throw new Error('没有当前题库');
+          cb.items = o;
+          syncRefs();
+        } else if(hasBankData(o)){
+          if(Array.isArray(o.banks) && o.banks.length === 1) applyRemoteOne(o, '', '导入');
+          else applyRemote(o);
+        } else {
+          throw new Error('格式不对');
+        }
+        saveBank(true);
+        ED.idx = 0; cur = 0;
+        refreshAllViews();
+        paintBanks();
+        goPractice(0);
+        toast('已导入：当前题库 ' + DATA.length + ' 题 · 共 ' + BANKS.length + ' 个题库');
+      }catch(err){ toast('✗ 导入失败：' + err.message); }
+    };
+    if(isGz) rd.readAsArrayBuffer(f); else rd.readAsText(f, 'utf-8');
+    e.target.value = '';
+  };
+  // 恢复内置：两段式确认，避免误点
+  let resetArmed = null;
+  document.getElementById('btnDwReset').onclick = ()=>{
+    const btn = document.getElementById('btnDwReset');
+    if(!resetArmed){
+      btn.textContent = '⚠ 再点一次确认';
+      resetArmed = setTimeout(()=>{ btn.textContent = '恢复内置'; resetArmed = null; }, 3000);
+      return;
+    }
+    clearTimeout(resetArmed); resetArmed = null;
+    btn.textContent = '恢复内置';
+    const _rb = curBank();
+    if(_rb){
+      if(_rb.kind === 'lab' || _rb.id === 'lab'){
+        const el = document.getElementById('labData');
+        let lab = null;
+        try{ lab = el && el.textContent ? JSON.parse(el.textContent) : null; }catch(e){}
+        if(lab && !Array.isArray(lab.items) && lab.banks) lab = lab.banks[0];
+        if(!lab || !Array.isArray(lab.items)){
+          toast('✗ 当前页面没有内置实验题库（该版本实验题靠云端加载），无法恢复');
+          return;
+        }
+        expandLabTree(lab);
+        Object.keys(lab).forEach(function(k){ if(lab[k] !== undefined) _rb[k] = lab[k]; });
+        _rb.id = 'lab'; _rb.kind = 'lab';
+      } else {
+        _rb.items = JSON.parse(BUILTIN_JSON);
+        _rb.chapters = JSON.parse(BUILTIN_CH);
+      }
+    }
+    syncRefs();
+    try{ localStorage.removeItem(BANK_KEY); }catch(e){}
+    bankMeta.dirty = false; bankMeta.sha = ''; bankMeta.remote = '';
+    ED.idx = 0; cur = 0;
+    buildNav(); refreshStats(); goPractice(0);
+    renderDwList(); fillDrawerForm();
+    toast('已恢复内置题库');
+  };
+  document.addEventListener('keydown', e=>{
+    if(e.key === 'Escape'){
+      if(document.getElementById('cfgMask').classList.contains('show')){ closeMask('cfgMask'); return; }
+      if(document.getElementById('histMask').classList.contains('show')){ closeMask('histMask'); return; }
+      if(document.getElementById('bulkMask').classList.contains('show')){ closeMask('bulkMask'); return; }
+      if(document.getElementById('drawer').classList.contains('show')) closeDrawer();
+    }
+  });
+
+  // GitHub 同步
+  document.getElementById('btnGhPush').onclick = ghPush;
+  document.getElementById('btnGhPull').onclick = ghPull;
+  document.getElementById('btnGhHist').onclick = ghHistory;
+  document.getElementById('btnGhCfg').onclick = openCfg;
+  document.getElementById('btnCfgTest').onclick = ghTestCfg;
+  document.getElementById('btnCfgClose').onclick = ()=>closeMask('cfgMask');
+  document.getElementById('btnHistClose').onclick = ()=>closeMask('histMask');
+  document.getElementById('cfgMask').onclick = e=>{ if(e.target.id === 'cfgMask') closeMask('cfgMask'); };
+  document.getElementById('histMask').onclick = e=>{ if(e.target.id === 'histMask') closeMask('histMask'); };
+  document.getElementById('btnPvApply').onclick = ghRollback;
+  document.getElementById('btnPvExit').onclick = exitPreview;
+  document.getElementById('btnCfgSave').onclick = ()=>{
+    gh.owner = document.getElementById('ghOwner').value.trim() || gh.owner;
+    gh.repo = document.getElementById('ghRepo').value.trim() || gh.repo;
+    gh.branch = document.getElementById('ghBranch').value.trim();
+    gh.path = document.getElementById('ghPath').value.trim() || 'data_main.json';
+    if(document.getElementById('ghProxy')) gh.proxy = document.getElementById('ghProxy').value.trim();
+    gh.token = document.getElementById('ghToken').value.trim();
+    saveGH();
+    closeMask('cfgMask');
+    paintSync();
+    toast('已保存 GitHub 设置');
+  };
+
+  // ===== 多题库 / 批量导入 =====
+  document.getElementById('bankSel').onchange = function(e){ switchBank(e.target.value); };
+  document.getElementById('btnBankNew').onclick = function(){
+    const name = prompt('新题库名称', '新题库 ' + (BANKS.length + 1));
+    if(name === null) return;
+    const b = bankAdd(name.trim() || ('新题库 ' + BANKS.length));
+    toast('已新建「' + b.name + '」，接着批量导入题目吧');
+    openBulk();
+  };
+  document.getElementById('btnBankRename').onclick = bankRename;
+  document.getElementById('btnBankDel').onclick = bankDel;
+  document.getElementById('btnBulk').onclick = openBulk;
+  document.getElementById('bulkClose').onclick = function(){ closeMask('bulkMask'); };
+  document.getElementById('bulkMask').onclick = function(e){ if(e.target.id === 'bulkMask') closeMask('bulkMask'); };
+  document.getElementById('bulkPreviewBtn').onclick = function(){ renderBulkPreview(null); };
+  document.getElementById('bulkDo').onclick = doBulkImport;
+  document.getElementById('bulkTplCsv').onclick = bulkTemplateCsv;
+  document.getElementById('bulkTplJson').onclick = bulkTemplateJson;
+  document.getElementById('bulkPickFile').onclick = function(){ document.getElementById('bulkFile').click(); };
+  document.getElementById('bulkFile').onchange = function(e){
+    const f = e.target.files[0];
+    if(!f) return;
+    const rd = new FileReader();
+    rd.onload = function(){
+      document.getElementById('bulkText').value = String(rd.result);
+      const fn = document.getElementById('bulkFileName');
+      if(fn) fn.textContent = f.name + '（' + Math.max(1, Math.round(f.size / 1024)) + ' KB）';
+      renderBulkPreview(null);
+    };
+    rd.readAsText(f, 'utf-8');
+    e.target.value = '';
+  };
+
+  // 重置
+  document.getElementById('btnReset').onclick = ()=>{
+    if(!confirm('确定清空所有练习记录（掌握 / 需复习 / 草稿）吗？')) return;
+    state = { rec:{}, draft:{} };
+    save(); refreshStats(); buildNav(); paintNav(); renderCard();
+    toast('已重置');
+  };
+
+  // 键盘
+  document.addEventListener('keydown', e=>{
+    const tag = (e.target.tagName || '').toLowerCase();
+    if(tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+    if(e.key === 'ArrowRight') next();
+    if(e.key === 'ArrowLeft') prev();
+    if(e.key === ' '){ e.preventDefault(); toggleAns(); }
+  });
+}
+
+/* ================= 启动 ================= */
+var EXAM01_FS = {};
+var LAB_API = 'https://api.github.com/repos/Arain-xdy/HCIE-AI/contents/';
+var LAB_PAGES = 'https://arain-xdy.github.io/HCIE-AI/';
+var SEED_KEY = 'hcai-seed-v1';
+function labHint(msg, retry){
+  var h = document.getElementById('labNetHint'); if(!h) return;
+  var sp = h.querySelector('span'), b = h.querySelector('b');
+  if(!msg){ h.style.display = 'none'; return; }
+  h.style.display = 'flex';
+  if(sp) sp.textContent = msg;
+  if(b){ b.style.display = retry ? 'inline' : 'none'; b.onclick = function(){ loadLabRemote(); }; }
+}
+function fetchGz(url){
+  return fetch(url, {cache: 'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    if(typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持解压');
+    return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
+  }).then(function(t){ return JSON.parse(t); });
+}
+function fetchJson(url){
+  return fetch(url, {cache: 'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+}
+/* v9.23：优先走 api.github.com（实测比 Pages 快 ~20 倍，且无 CDN 延迟） */
+function apiGet(name){
+  var h = { 'Accept': 'application/vnd.github+json' };
+  try{ if(typeof gh !== 'undefined' && gh.token) h['Authorization'] = 'Bearer ' + gh.token; }catch(e){}
+  return fetch(LAB_API + name + '?t=' + Date.now(), { cache: 'no-store', headers: h })
+    .then(function(r){ if(!r.ok) throw new Error('api HTTP ' + r.status); return r.json(); });
+}
+function b64Bytes(s){
+  var bin = atob(String(s || '').replace(/\s+/g, ''));
+  var u8 = new Uint8Array(bin.length);
+  for(var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+function gunzipJson(u8){
+  if(typeof DecompressionStream === 'undefined') return Promise.reject(new Error('浏览器不支持解压'));
+  return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip')))
+    .text().then(function(t){ return JSON.parse(t); });
+}
+function gunzipB64(b64str){ return gunzipJson(b64Bytes(b64str)); }
+/* v9.25：上传前 gzip+base64，绕过公司设备对 >100KB 请求体的拦截（97KB -> ~33KB） */
+function gzipB64(text){
+  if(typeof CompressionStream === 'undefined') return Promise.reject(new Error('浏览器不支持压缩'));
+  var u8 = new TextEncoder().encode(text);
+  return new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip')))
+    .arrayBuffer().then(function(buf){
+      var b = new Uint8Array(buf), bin = '', i;
+      for(i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+      return btoa(bin);
+    });
+}
+/* v9.22：兼容 {banks:[...]} 与裸 {items:[...]} 两种结构 */
+function normalizeLab(o){
+  if(!o) return null;
+  if(Array.isArray(o.items)) return o;
+  if(Array.isArray(o.banks) && o.banks.length){
+    var b = o.banks[0];
+    return { id: b.id || 'lab', name: b.name, kind: b.kind || 'lab',
+             version: b.version, chapters: b.chapters || {}, items: b.items || [],
+             treeBase: b.treeBase || null };
+  }
+  return null;
+}
+/* 种子：先用本地缓存（0ms 可用），再比对 sha，只有变化才解压重存 */
+function loadSeed(){
+  var cache = null;
+  try{ cache = JSON.parse(localStorage.getItem(SEED_KEY) || 'null'); }catch(e){}
+  if(cache && cache.data && Object.keys(cache.data).length) EXAM01_FS = cache.data;
+  return apiGet('exam01_seed.json.gz').then(function(j){
+    if(cache && cache.sha && cache.sha === j.sha) return EXAM01_FS;
+    return gunzipJson(b64Bytes(j.content)).then(function(o){
+      EXAM01_FS = o || {};
+      try{ localStorage.setItem(SEED_KEY, JSON.stringify({ sha: j.sha, data: EXAM01_FS })); }catch(e){}
+      return EXAM01_FS;
+    });
+  }).catch(function(e){
+    console.warn('[seed] api 失败，回退 Pages', e);
+    if(cache && cache.data) return EXAM01_FS;
+    return fetchGz(LAB_PAGES + 'exam01_seed.json.gz').then(function(o){ EXAM01_FS = o || {}; return EXAM01_FS; });
+  });
+}
+/* 题库：每次打开自动读云端最新，另一台设备无需手动「拉取」 */
+function loadLabDoc(){
+  return apiGet('data_lab.json.gz').then(function(j){
+    return gunzipB64(j.content);
+  }).catch(function(e){
+    console.warn('[lab] gz 读取失败，回退 data_lab.json', e);
+    return apiGet('data_lab.json').then(function(j){
+      return JSON.parse(unb64(j.content));
+    }).catch(function(e2){
+      console.warn('[lab] api 失败，回退 Pages', e2);
+      return fetchJson(LAB_PAGES + 'data_lab.json');
+    });
+  });
+}
+var _labLoading = false;
+function loadLabRemote(){
+  if(_labLoading) return Promise.resolve();
+  _labLoading = true;
+  labHint('⏳ 实验题库加载中…', false);
+  return Promise.all([loadSeed(), loadLabDoc()]).then(function(res){
+    window.LAB_SRC = normalizeLab(res[1]);
+    var ok = ensureLab();
+    if(ok){
+      if(typeof paintBanks === 'function') paintBanks();
+      if(activeBank === 'lab'){
+        if(typeof refreshAllViews === 'function') refreshAllViews();
+        if(typeof refreshStats === 'function') refreshStats();
+        if(window.LAB && typeof LAB.clearCache === 'function') LAB.clearCache();
+      }
+      labHint('', false);
+      toast('✅ 实验题库已加载');
+    } else {
+      labHint('实验题库数据异常，点击重试', true);
+    }
+  }).catch(function(e){
+    console.warn('[lab] 加载失败', e);
+    labHint('⚠ 实验题库加载失败（' + (e && e.message || e) + '），真题不受影响', true);
+  }).then(function(){ _labLoading = false; });
+}
+(async function(){
+paintBanks();
+refreshAllViews();
+refreshStats();
+// 打开即优先回到最早到期的待复习题
+(function(){
+  let idx = -1;
+  DATA.forEach((it, i)=>{
+    const r = recGet(it.id);
+    if(r && dueOf(r) && (idx < 0 || r.due < recGet(DATA[idx].id).due)) idx = i;
+  });
+  if(idx >= 0) cur = idx;
+})();
+renderCard();
+bind();
+initSync();
+(function(){
+  const s = stats();
+  if(s.due) setTimeout(()=>toast('⏰ 记忆曲线提醒：今日有 ' + s.due + ' 题待复习'), 900);
+})();
+loadLabRemote();   /* v9.21：实验题库与考场文件改为联网加载，不阻塞真题 */
+})();
+</script>
+</body>
+</html>
+
