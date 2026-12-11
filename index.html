@@ -5235,4 +5235,1519 @@ var LAB = (function(){
     if(!v.reg) return toast('寄存器为空');
     var times = n || 1;
     var at = after ? v.row + 1 : v.row;
-    var 
+    var arr = v.lines.slice();
+    for(var t = 0; t < times; t++){
+      if(v.regLine){
+        var rows = v.reg.split('\n');
+        for(var i = 0; i < rows.length; i++) arr.splice(at + i + t * rows.length, 0, rows[i]);
+      } else {
+        arr[v.row] = arr[v.row].slice(0, v.col + (after ? 1 : 0)) + v.reg + arr[v.row].slice(v.col + (after ? 1 : 0));
+      }
+    }
+    vimSetLines(arr);
+  }
+
+  function vimJoin(n){
+    var v = S.vim;
+    for(var i = 1; i < (n || 2); i++){
+      if(v.row < v.lines.length - 1){
+        v.lines[v.row] = v.lines[v.row].replace(/\s+$/, '') + ' ' + v.lines[v.row + 1].replace(/^\s+/, '');
+        v.lines.splice(v.row + 1, 1);
+      }
+    }
+    vimSetLines(v.lines);
+  }
+
+  function vimVisualDelete(){
+    var v = S.vim; vimSnap();
+    var r1 = Math.min(v.anchor.r, v.row), r2 = Math.max(v.anchor.r, v.row);
+    var c1 = r1 === v.anchor.r ? v.anchor.c : 0;
+    var c2 = (r2 === v.row) ? v.col : v.lines[r2].length;
+    if(r1 === r2){
+      v.lines[r1] = v.lines[r1].slice(0, Math.min(c1, c2)) + v.lines[r1].slice(Math.max(c1, c2) + 1);
+      v.row = r1; v.col = Math.min(c1, c2);
+    } else {
+      v.lines.splice(r1 + 1, r2 - r1);
+      v.lines[r1] = v.lines[r1].slice(0, c1) + v.lines[r1].slice(c2 + 1);
+      v.row = r1; v.col = c1;
+    }
+    setMode('normal');
+    vimSetLines(v.lines);
+  }
+
+  function vimVisualYank(){
+    var v = S.vim;
+    var r1 = Math.min(v.anchor.r, v.row), r2 = Math.max(v.anchor.r, v.row);
+    v.reg = v.lines.slice(r1, r2 + 1).join('\n');
+    v.regLine = true;
+    setMode('normal');
+    toast('已复制 ' + (r2 - r1 + 1) + ' 行');
+  }
+
+  function vimOpenCmd(c){
+    var v = S.vim;
+    v.cmdMode = c;
+    S.el.vimPrompt.textContent = c;
+    S.el.vimCmdbar.classList.add('on');
+    S.el.vimCmdIn.value = '';
+    setMode('command');
+    S.el.vimCmdIn.focus();
+  }
+
+  function vimExitCmd(){
+    S.el.vimCmdbar.classList.remove('on');
+    if(S.vim) setMode('normal');
+    S.el.vimTa.focus();
+  }
+
+  function vimRunCmd(raw){
+    var v = S.vim; if(!v) return;
+    var c = String(raw || '').trim();
+    var kind = v.cmdMode;
+    S.el.vimCmdbar.classList.remove('on');
+    setMode('normal');
+    /* 命令执行完把焦点交回编辑区（vim 若已关闭则由 vimClose 接管） */
+    if(S.vim && S.el.vim.classList.contains('on')){
+      try{ S.el.vimTa.focus({ preventScroll: true }); }catch(e){}
+    }
+    if(kind === '/'){ if(c){ v.search = c; vimSearchNext(1); } return; }
+    if(c === 'w'){ vimWrite(); return; }
+    if(c === 'wq' || c === 'x' || c === 'wq!'){ vk(':wq'); vimWrite(); vimClose(); return; }
+    if(c === 'q'){ if(v.dirty){ vimMsg('E37: No write since last change (add ! to override)', 'err'); return; } vimClose(); return; }
+    if(c === 'q!'){ vimClose(); return; }
+    if(/^set\s+nu/.test(c)){ return; }
+    if(/^\d+$/.test(c)){ vimGoto(parseInt(c, 10) - 1, 0); return; }
+    if(/^%s\//.test(c) || /^s\//.test(c)){
+      var m = c.match(/^%?s\/(.*?)\/(.*?)\/(g?)$/);
+      if(m){
+        vimSnap();
+        var re = new RegExp(m[1], 'g');
+        v.lines = v.lines.map(function(l){ return l.replace(re, m[2]); });
+        vimSetLines(v.lines); return;
+      }
+    }
+    vimMsg('E492: Not an editor command: ' + c, 'err');
+  }
+
+  function vimSearchNext(dir){
+    var v = S.vim;
+    if(!v.search) return;
+    var re;
+    try{ re = new RegExp(v.search); }catch(e){ return; }
+    var nb = v.lines.length;
+    for(var i = 1; i <= nb; i++){
+      var idx = v.row + dir * i;
+      if(idx < 0) idx += nb;
+      if(idx >= nb) idx -= nb;
+      if(re.test(v.lines[idx])){
+        var m = v.lines[idx].match(re);
+        vimGoto(idx, m ? v.lines[idx].indexOf(m[0]) : 0);
+        return;
+      }
+    }
+    vimMsg('E486: Pattern not found: ' + v.search, 'err');
+  }
+
+  /* ---------- 视图渲染 ---------- */
+  function render(item){
+    var _isLabBank = isLabBank();
+    var body = document.body;
+    if(!_isLabBank){
+      body.classList.remove('lab-mode');
+      if(S.el){ S.el.wrap.style.display = 'none'; S.el.check.classList.remove('on'); }
+      return;
+    }
+    build();
+    S.el.wrap.style.display = 'block';
+    S.el.check.classList.remove('on');
+    S.el.check.innerHTML = '';
+    S.el.no.textContent = (CH_NAMES[item.chapter] || '') + ' · ' + (item.no || item.id);
+    S.el.task.textContent = item.title || '';
+    S.el.hint.innerHTML = renderMD(item.hint || item.solution || '（暂无提示）');
+    S.el.hint.hidden = true;
+    S.el.hintBtn.textContent = '💡 提示';
+
+    if(item.term){
+      body.classList.add('lab-mode');
+      S.el.term.style.display = 'flex';
+      load(item);
+    } else {
+      body.classList.remove('lab-mode');
+      S.el.term.style.display = 'none';
+    }
+    try{ SHOT.reload(item); }catch(e){}
+  }
+
+  /* 按题缓存终端状态：切题保留内容，点「清除」才重置本题 */
+  var cache = {};
+  function snapState(){
+    if(!S.item || !S.fs || !S.el) return null;
+    var v = S.vim;
+    return {
+      root: S.root, cwd: S.cwd, env: S.env,
+      fs: JSON.parse(JSON.stringify(S.fs)),
+      fs0: S.fs0 ? JSON.parse(JSON.stringify(S.fs0)) : null,
+      hist: S.hist.slice(),
+      outHTML: S.el.out.innerHTML,
+      cmdText: S.el.cmd.textContent || '',
+      vim: v ? JSON.parse(JSON.stringify({
+        path:v.path, existed:v.existed, lines:v.lines, row:v.row, col:v.col, mode:v.mode,
+        num:v.num, op:v.op, reg:v.reg, regLine:v.regLine, undo:v.undo, redo:v.redo,
+        search:v.search, dirty:v.dirty, anchor:v.anchor
+      })) : null,
+      vimMsg: S.el.vimMsg ? S.el.vimMsg.textContent : ''
+    };
+  }
+  function applyState(st){
+    S.root = st.root; S.cwd = st.cwd; S.env = st.env;
+    S.fs = st.fs;
+    /* v9.33：旧快照里种子尚未到达时存下的空文件，用当前种子内容补回，
+       否则 a.txt 显示 0 字节、python 清洗出空串而没有任何回显 */
+    (function(){
+      var G = (typeof EXAM01_FS !== 'undefined' && EXAM01_FS) ? EXAM01_FS : null;
+      if(!G) return;
+      var bl = function(t){ try{ return new TextEncoder().encode(t).length; }catch(e){ return t.length; } };
+      Object.keys(G).forEach(function(rel){
+        var q = norm(S.root.replace(/\/$/, '') + '/' + rel, '/');
+        var ex = S.fs[q];
+        if(ex && ex.t === 'f' && !ex.c && G[rel]){ ex.c = String(G[rel]); ex.sz = bl(ex.c); }
+      });
+    })();
+    S.fs0 = st.fs0 || JSON.parse(JSON.stringify(st.fs));
+    S.hist = st.hist.slice();
+    S.el.out.innerHTML = st.outHTML;
+    S.el.cmd.textContent = st.cmdText;
+    S.el.sug.hidden = true;
+    if(st.vim){
+      S.vim = st.vim;
+      S.el.vimName.textContent = base(st.vim.path);
+      S.el.vimTa.value = st.vim.lines.join('\n');
+      S.el.vim.classList.add('on');
+      S.el.term.classList.add('vim-on');
+      renderVim();
+      try{ setMode(st.vim.mode); }catch(e){}
+      vimMsg(st.vimMsg || '');
+      S.el.vimCmdbar.classList.remove('on');
+    } else {
+      S.vim = null;
+      S.el.vim.classList.remove('on');
+      S.el.vimCmdbar.classList.remove('on');
+      S.el.term.classList.remove('vim-on');
+      vimMsg('');
+    }
+    paintPS();
+    S.el.out.scrollTop = S.el.out.scrollHeight;
+    if(!st.vim){ try{ S.el.cmd.focus(); }catch(e){} }
+  }
+
+  function load(item){
+    var t = item.term;
+    /* 切换前保存上一题终端状态；强制重置时不保存 */
+    if(!S._forceFresh){
+      var prev = snapState();
+      if(prev && S.item) cache[S.item.id] = prev;
+    }
+    S.item = item;
+    var st = (!S._forceFresh) ? cache[item.id] : null;
+    S._forceFresh = false;
+    if(st){
+      applyState(st);
+    } else {
+      S.root = t.root;
+      S.cwd = t.root;  /* v9.3：初始目录统一为 exam01 根，不进入子目录 */
+      S.env = t.env || '';
+      S.fs = buildFS(t);
+      S.fs0 = JSON.parse(JSON.stringify(S.fs));
+      S.hist = [];
+      S.keyLog = [];
+      S.fileLog = [];
+      S.vim = null;
+      S.el.vim.classList.remove('on');
+      S.el.vimCmdbar.classList.remove('on');
+      S.el.term.classList.remove('vim-on');
+      S.el.out.innerHTML = '';
+      S.el.sug.hidden = true;
+      S.el.cmd.textContent = '';
+      paintPS();
+      (function(){ try{ requestAnimationFrame(syncCmdIndent); }catch(e){ setTimeout(syncCmdIndent, 0); } })();
+      S.el.cmd.focus();
+    }
+    S.el.check.classList.remove('on');
+    S.el.check.innerHTML = '';
+    if(!item._ans0) item._ans0 = item.answer || '';
+  }
+
+  /* ---------- 校验（v9.2：有序 · 逐字） ---------- */
+  var PLAN_KEY = 'hcai-plan-v92:';
+  var ANS_KEY = 'hcai-ans-v93:';
+
+  /* 答案统一以题库数据 item.answer 为准：题库编辑器「答案」与检查面板「✏️ 编辑答案」同一份，
+     改动即时保存进题库（saveBank），刷新、上传 GitHub 都不丢，检查清单始终由同一份答案派生 */
+  function ansOf(item){ return item.answer || ''; }
+  function setAnsOf(item, txt){
+    item.answer = txt;
+    try{ localStorage.removeItem(ANS_KEY + item.id); }catch(e){}   /* 清掉历史遗留的独立答案覆盖 */
+    if(typeof saveBank === 'function') saveBank(true);             /* 立刻持久化到题库 */
+  }
+  function resetAnsOf(item){
+    try{ localStorage.removeItem(ANS_KEY + item.id); }catch(e){}
+    item.answer = item._ans0 || item.answer;
+    if(typeof saveBank === 'function') saveBank(true);
+  }
+
+  function _normAbs(p){
+    var a = [];
+    String(p).split('/').forEach(function(x){
+      if(!x || x === '.') return;
+      if(x === '..'){ a.pop(); return; }
+      a.push(x);
+    });
+    return '/' + a.join('/');
+  }
+  function _joinFrom(cwd, x){
+    x = String(x).replace(/^['"]|['"]$/g, '');
+    return /^\//.test(x) ? _normAbs(x) : _normAbs(cwd + '/' + x);
+  }
+  function _relTo(root, abs){
+    if(!root) return abs;
+    var r = String(root).replace(/\/+$/, '');
+    return abs.indexOf(r + '/') === 0 ? abs.slice(r.length + 1) : abs;
+  }
+
+  /* 从答案文本解析检查项：vim/vi 切换文件归属，cd 跟踪当前目录 */
+  var STRONG_CMD = /^(conda|cd|vim|vi|bash|sh|python3?|npu-smi|watch|clear|ls|ll|cat|mkdir|touch|rm|mv|cp|tree|pip)\b/;
+  var FALLBACK_CMD = /^(conda|cd|vim|vi|bash|sh|python3?|npu-smi|watch|clear|ls|ll|cat|mkdir|touch|rm|mv|cp|tree|pip|export|source|echo|help|history|pwd)\b/;
+
+  /* v9.26：vim 按键步骤（如 dG / dd / :wq），按「操作」校验而不是按文件内容校验 */
+  var VIMKEY = /^(?:\d+)?(?:dd|d[Gg]|d\$|dw|yy|p|P|u|x)$|^(?:i|a|A|I|o|O|Esc|:wq!?|:q!?)$/;
+  function planOf(item){
+    var t = item.term || {};
+    var root = t.root || '';
+    var cwd = root, cur = '', plan = [];
+    /* 反斜杠续行的整条命令合并成 1 项（终端粘贴时换行会被转成空格，这里保持一致） */
+    String(ansOf(item)).replace(/\r/g, '').replace(/\\\s*\n\s*/g, '\\ ').split('\n').forEach(function(raw){
+      var line = raw.replace(/\s+$/, '');
+      if(!line.trim()) return;
+      if(/^\s*```/.test(line)) return;
+      var x = line.trim(), m;
+      if((m = x.match(/^cd\s+(.+)$/))){
+        cwd = _joinFrom(cwd, m[1]);
+        plan.push({ t: 'cmd', s: x, p: '', hint: '' });
+        return;
+      }
+      if((m = x.match(/^(?:vim|vi)\s+(\S+)\s*$/))){
+        cur = _relTo(root, _joinFrom(cwd, m[1]));
+        plan.push({ t: 'cmd', s: x, p: '', hint: '' });
+        return;
+      }
+      if(cur && VIMKEY.test(x)){ plan.push({ t: 'key', s: x, p: cur, hint: '' }); return; }
+      plan.push({ t: 'line', s: line.replace(/^\s+/, ''), p: cur, hint: '' });
+    });
+
+    /* 与内置骨架按顺序对齐：继承提示语、类型与文件路径 */
+    var base = t.plan || [], bi = 0;
+    plan.forEach(function(x){
+      var best = -1, bs = 0;
+      for(var i = bi; i < base.length; i++){
+        var v = sim(nz(base[i].s), nz(x.s));
+        if(v > bs){ bs = v; best = i; }
+        if(v >= 0.999){ best = i; bs = v; break; }
+      }
+      if(x.t === 'key'){ x.hint = ''; return; }
+      var b = (best >= 0 && bs >= 0.6) ? base[best] : null;
+      if(b){
+        bi = best + 1;
+        x.hint = b.hint || '';
+        if(b.t === 'rule') x.t = 'rule';
+        else if(b.t === 'cmd' || STRONG_CMD.test(x.s)) x.t = 'cmd';
+        else x.t = 'line';
+        if(x.t !== 'cmd' && !x.p) x.p = b.p || '';
+      } else {
+        x.t = FALLBACK_CMD.test(x.s) ? 'cmd' : 'line';
+      }
+    });
+    return plan;
+  }
+  function planToText(plan){
+    var out = [], cur = null;
+    plan.forEach(function(x){
+      var suf = x.hint ? '   # ' + x.hint : '';
+      if(x.t === 'cmd'){ out.push('$ ' + x.s + suf); return; }
+      if(x.p !== cur){ out.push('@' + (x.p || '')); cur = x.p; }
+      out.push(x.s + suf);
+    });
+    return out.join('\n');
+  }
+  function textToPlan(txt){
+    var plan = [], path = '';
+    String(txt).split('\n').forEach(function(raw){
+      var line = raw.replace(/\s+$/, '');
+      var hint = '';
+      var ci = line.indexOf('   # ');
+      if(ci > 0){ hint = line.slice(ci + 5).trim(); line = line.slice(0, ci); }
+      if(!line.trim() || /^\s*#/.test(line)) return;
+      if(/^\s*\$/.test(line)){
+        plan.push({ t: 'cmd', s: line.replace(/^\s*\$\s?/, ''), p: '', hint: hint });
+        return;
+      }
+      if(/^\s*@/.test(line)){
+        path = line.replace(/^\s*@\s?/, '').trim();
+        return;
+      }
+      plan.push({ t: 'line', s: line.replace(/^\s+/, ''), p: path, hint: hint });
+    });
+    return plan;
+  }
+
+  function nz(x){ return String(x == null ? '' : x).replace(/\s+/g, ''); }
+
+  function lev(a, b){
+    var m = a.length, n = b.length;
+    if(!m) return n;
+    if(!n) return m;
+    if(m * n > 60000) return Math.max(m, n);
+    var prev = new Array(n + 1), cur = new Array(n + 1), i, j;
+    for(j = 0; j <= n; j++) prev[j] = j;
+    for(i = 1; i <= m; i++){
+      cur[0] = i;
+      var ca = a.charAt(i - 1);
+      for(j = 1; j <= n; j++){
+        var cost = ca === b.charAt(j - 1) ? 0 : 1;
+        var v1 = prev[j] + 1, v2 = cur[j - 1] + 1, v3 = prev[j - 1] + cost;
+        cur[j] = v1 < v2 ? (v1 < v3 ? v1 : v3) : (v2 < v3 ? v2 : v3);
+      }
+      for(j = 0; j <= n; j++) prev[j] = cur[j];
+    }
+    return prev[n];
+  }
+
+  function sim(a, b){
+    if(!a && !b) return 1;
+    var L = Math.max(a.length, b.length);
+    if(!L) return 1;
+    return 1 - lev(a, b) / L;
+  }
+
+  // 命令历史（合并 \ 续行）
+  function histCmds(){
+    var arr = [], buf = null;
+    (S.hist || []).forEach(function(h){
+      var t = String(h).trim();
+      if(!t) return;
+      buf = (buf === null) ? t : (buf.replace(/\\$/, '').replace(/\s+$/, '') + ' ' + t);
+      if(/\\$/.test(buf)) return;
+      arr.push(buf.replace(/\\$/, '').trim());
+      buf = null;
+    });
+    if(buf) arr.push(buf.replace(/\\$/, '').trim());
+    return arr;
+  }
+
+  // 逐字 LCS（只忽略空白，标点也严格比较）
+  function strictDiff(actual, expect){
+    var a = String(actual || ''), b = String(expect || '');
+    var ai = [], bi = [], i, j;
+    for(i = 0; i < a.length; i++) if(!/\s/.test(a.charAt(i))) ai.push(i);
+    for(j = 0; j < b.length; j++) if(!/\s/.test(b.charAt(j))) bi.push(j);
+    var m = ai.length, n = bi.length;
+    var W = n + 1;
+    var dp = new Uint16Array((m + 1) * W);
+    for(i = 1; i <= m; i++){
+      var ca = a.charAt(ai[i - 1]);
+      for(j = 1; j <= n; j++){
+        dp[i * W + j] = (ca === b.charAt(bi[j - 1]))
+          ? dp[(i - 1) * W + j - 1] + 1
+          : Math.max(dp[(i - 1) * W + j], dp[i * W + j - 1]);
+      }
+    }
+    var okA = {}, okB = {};
+    i = m; j = n;
+    while(i > 0 && j > 0){
+      if(a.charAt(ai[i - 1]) === b.charAt(bi[j - 1]) && dp[i * W + j] === dp[(i - 1) * W + j - 1] + 1){
+        okA[ai[i - 1]] = 1; okB[bi[j - 1]] = 1; i--; j--;
+      } else if(dp[(i - 1) * W + j] >= dp[i * W + j - 1]){
+        i--;
+      } else {
+        j--;
+      }
+    }
+    var ah = '', bh = '';
+    for(var p1 = 0; p1 < a.length; p1++){
+      var c1 = a.charAt(p1);
+      if(/\s/.test(c1)){ ah += esc(c1); continue; }
+      ah += okA[p1] ? esc(c1) : '<b class="ch-bad">' + esc(c1) + '</b>';
+    }
+    for(var p2 = 0; p2 < b.length; p2++){
+      var c2 = b.charAt(p2);
+      if(/\s/.test(c2)){ bh += esc(c2); continue; }
+      bh += okB[p2] ? esc(c2) : '<b class="ch-miss">' + esc(c2) + '</b>';
+    }
+    return { a: ah, b: bh };
+  }
+
+  function diffHTML(actual, expect){ return strictDiff(actual, expect); }
+
+  function shortP(p){
+    if(!p) return '';
+    return String(p).replace(/^\/home\/ma-user\/work\/exam01\//, '');
+  }
+
+  function check(item, silent){
+    if(!item || !item.term) return;
+    var plan = planOf(item);
+    var hist = histCmds();
+    var usedCmd = {}, usedL = {}, fileCache = {};   /* 每次 check 重建，反映最新 w 快照 */
+    var rows = [];
+
+    function fileLines(rel){
+      var abs = norm(rel || '', S.root);
+      if(fileCache[abs]) return fileCache[abs];
+      var node = S.fs[abs];
+      var arr = (node && typeof node.c === 'string') ? node.c.split('\n') : [];
+      (S.fileLog || []).forEach(function(e){
+        if(norm(e.p, '/') !== abs) return;
+        String(e.c).split('\n').forEach(function(l){ if(arr.indexOf(l) < 0) arr.push(l); });
+      });
+      fileCache[abs] = arr;
+      return arr;
+    }
+
+    /* 答案里没写 cd 时按当前路径定位不到文件：退化为「同名文件」兜底，避免整题全判遗漏 */
+    function poolFor(rel){
+      var lines = fileLines(rel);
+      if(lines.length) return lines;
+      var abs = norm(rel || '', S.root), b = base(abs), out = [];
+      function add(cc){ String(cc).split('\n').forEach(function(l){ if(out.indexOf(l) < 0) out.push(l); }); }
+      Object.keys(S.fs).forEach(function(k){
+        if(base(k) === b && S.fs[k] && typeof S.fs[k].c === 'string') add(S.fs[k].c);
+      });
+      (S.fileLog || []).forEach(function(e){ if(base(e.p) === b) add(e.c); });
+      return out.length ? out : lines;
+    }
+
+    function changed(rel){
+      var abs = norm(rel || '', S.root);
+      var o = S.fs0 && S.fs0[abs], c = S.fs[abs];
+      if(!o || o.t !== 'f') return true;
+      if(!c || c.t !== 'f') return true;
+      return String(o.c) !== String(c.c);
+    }
+
+    var usedK = {};
+    plan.forEach(function(st){
+      if(st.t === 'key'){
+        var kl = S.keyLog || [], ki = -1, ks = -1;
+        for(var q = 0; q < kl.length; q++){
+          if(usedK[q]) continue;
+          if(st.p && _relTo(S.root, kl[q].p) !== st.p) continue;
+          var s3 = sim(nz(st.s), nz(kl[q].k));
+          if(s3 > ks){ ks = s3; ki = q; }
+        }
+        var rk = { t: 'key', s: st.s, p: st.p, hint: st.hint, kind: 'miss', got: '', line: 0, sim: ks };
+        if(ki >= 0 && ks >= 0.999){ rk.kind = 'ok'; rk.got = kl[ki].k; usedK[ki] = 1; }
+        rows.push(rk);
+        return;
+      }
+      var want = nz(st.s);
+      var pool = (st.t === 'cmd') ? hist : poolFor(st.p);
+      var bi = -1, bs = -1;
+      for(var i = 0; i < pool.length; i++){
+        var key = (st.t === 'cmd') ? i : (st.p + '#' + i);
+        if(st.t === 'cmd' ? usedCmd[i] : usedL[key]) continue;
+        var s2 = sim(want, nz(pool[i]));
+        if(s2 > bs){ bs = s2; bi = i; }
+      }
+      var rec = { t: st.t, s: st.s, p: st.p, hint: st.hint, kind: 'miss', got: '', line: bi + 1, sim: bs };
+      if(bi >= 0 && bs >= 0.999){
+        rec.kind = 'ok'; rec.got = pool[bi];
+        if(st.t === 'cmd') usedCmd[bi] = 1; else usedL[st.p + '#' + bi] = 1;
+      } else if(bi >= 0 && bs >= 0.62){
+        rec.kind = 'near'; rec.got = pool[bi];
+        if(st.t === 'cmd') usedCmd[bi] = 1; else usedL[st.p + '#' + bi] = 1;
+        // 文件还没动过时，相似行只算「待办」，不判为写错
+        if(st.t === 'line' && !changed(st.p)){
+          rec.kind = 'miss'; rec.got = '';
+          usedL[st.p + '#' + bi] = 0;
+        }
+      }
+      rows.push(rec);
+    });
+
+    // 附加约束（如：某文件必须只剩 1 行）
+    (item.term.absent || []).forEach(function(a){
+      var abs = norm(a.path || '', S.root);
+      var c = (S.fs[abs] || {}).c;
+      var hitOk = false;
+      try{ hitOk = new RegExp(a.re, 'm').test(String(c == null ? '' : c)); }catch(e){}
+      rows.push({ t: 'rule', s: a.tip || ('文件 ' + (a.path || '') + ' 未满足约束'), p: a.path || '',
+                  kind: hitOk ? 'ok' : 'miss', got: '', line: 0, sim: hitOk ? 1 : 0 });
+    });
+
+    // 多写：命令历史里没被用到的；新建文件里没被用到的行
+    // 辅助命令（help/ls/pwd 等）不算多写，避免干扰判定
+    var AUX_CMD = /^(help|ls|ll|pwd|clear|history|cat|tree|date|whoami|echo|cd|conda\s+activate)\b/;
+    var extras = [];
+    hist.forEach(function(h, i){
+      if(usedCmd[i]) return;
+      if(AUX_CMD.test(String(h).trim())) return;
+      if(/^(vim|vi)\s+\S+$/.test(String(h).trim())) return;   /* 同一文件改两次 = 重新打开，不算多写 */
+      extras.push({ t: 'cmd', s: h });
+    });
+    var seenP = {};
+    plan.forEach(function(st){ if(st.t === 'line' && st.p) seenP[st.p] = 1; });
+    Object.keys(seenP).forEach(function(rel){
+      var abs = norm(rel, S.root);
+      var old = S.fs0 && S.fs0[abs];
+      if(old && old.t === 'f' && String(old.c).trim()) return;   // 预置文件不算多写
+      fileLines(rel).forEach(function(l, i){
+        if(!l.trim()) return;
+        if(!usedL[rel + '#' + i]) extras.push({ t: 'line', s: l, p: rel, line: i + 1 });
+      });
+    });
+
+    var okN = 0, nearN = 0;
+    rows.forEach(function(r){ if(r.kind === 'ok') okN++; else if(r.kind === 'near') nearN++; });
+    var total = rows.length || 1;
+    var score = (okN + nearN * 0.5) / total;
+    renderCheck(rows, extras, score, item);
+
+    if(silent) return;
+    /* v9.13：与真题题库同一套策略——达到通过阈值即记录「已掌握」并进入记忆曲线，
+       多写项只做提示、不阻塞记录（原先要求 100% 一致且零多写，几乎无法达成） */
+    var pctN = Math.round(score * 100);
+    if(score >= PASS_RATE){
+      mark('ok', true);
+      toast('✓ 一致度 ' + pctN + '%' + (extras.length ? '（多写 ' + extras.length + ' 项，不计入）' : '') + ' · 已记录为已掌握');
+    } else {
+      mark('bad', true);
+      toast('一致度 ' + pctN + '%，按清单逐条补齐（达 ' + Math.round(PASS_RATE * 100) + '% 记为已掌握）');
+    }
+  }
+
+  function renderCheck(rows, extras, score, item){
+    var box = S.el.check;
+    var pct = Math.round(score * 100);
+    var cls = score >= 0.999 ? 'ok' : (score >= 0.6 ? 'mid' : 'bad');
+    var okN = 0, nearN = 0, missN = 0;
+    rows.forEach(function(r){
+      if(r.kind === 'ok') okN++; else if(r.kind === 'near') nearN++; else missN++;
+    });
+
+    var html = '<div class="lc-hd"><span class="lc-score ' + cls + '">' + pct + '%</span>' +
+      '<span class="lc-sum">' + okN + '/' + rows.length + ' 一致' +
+      (nearN ? ' · <b class="c-near">' + nearN + ' 有误</b>' : '') +
+      (missN ? ' · <b class="c-miss">' + missN + ' 遗漏</b>' : '') +
+      (extras.length ? ' · <b class="c-extra">' + extras.length + ' 多写</b>' : '') +
+      '</span>' +
+      '<span class="lc-tools"><button class="lc-btn" id="lcEdit" type="button">✏️ 编辑答案</button>' +
+      '<button class="lc-btn" id="lcResetPlan" type="button" title="恢复内置答案">↺ 还原</button></span></div>';
+
+    html += '<div class="lc-list">';
+    rows.forEach(function(r, i){
+      var loc = r.t === 'cmd' ? '<span class="lc-loc">命令</span>'
+        : (r.t === 'key' ? '<span class="lc-loc">vim 按键</span>'
+        : (r.t === 'rule' ? '<span class="lc-loc">文件约束</span>'
+          : '<span class="lc-loc">' + esc(shortP(r.p)) + (r.line > 0 ? ':' + r.line : '') + '</span>'));
+      if(r.kind === 'ok'){
+        html += '<div class="lc-it ok"><span class="lc-ic">✅</span><span class="lc-t">' + esc(r.s) + '</span>' + loc + '</div>';
+      } else if(r.kind === 'near'){
+        var df = diffHTML(r.got, r.s);
+        html += '<div class="lc-it near"><span class="lc-ic">✏️</span><div class="lc-body">' +
+          '<div class="lc-ln"><span class="lc-k">期望</span><code>' + df.b + '</code></div>' +
+          '<div class="lc-ln"><span class="lc-k">你的</span><code>' + df.a + '</code></div>' +
+          '<div class="lc-loc">' + (r.t === 'cmd' ? '命令' : esc(shortP(r.p)) + (r.line > 0 ? ':' + r.line : '')) +
+          ' · 相似度 ' + Math.round(r.sim * 100) + '%</div></div></div>';
+      } else {
+        html += '<div class="lc-it miss"><span class="lc-ic">⬜</span><span class="lc-t">' + esc(r.s) + '</span>' + loc + '</div>';
+      }
+    });
+    html += '</div>';
+
+    if(extras.length){
+      html += '<div class="lc-extra"><div class="lc-extra-hd">多写 ' + extras.length + ' 项（不在标准步骤里，确认是否多余）</div>';
+      extras.forEach(function(x){
+        html += '<div class="lc-ex"><span class="lc-ic">➕</span><span class="lc-t">' + esc(x.s) + '</span>' +
+          (x.t === 'line' ? '<span class="lc-loc">' + esc(shortP(x.p)) + ':' + x.line + '</span>' : '<span class="lc-loc">命令</span>') + '</div>';
+      });
+      html += '</div>';
+    }
+
+    html += '<div class="lc-sec">✅ 一致 · ✏️ 字符有偏差（红=多写/写错，黄=漏写）· ⬜ 遗漏。清单逐条取自本题「答案」，改答案（题库编辑器「答案（Markdown）」或此处「✏️ 编辑答案」）后清单自动同步。</div>';
+    box.innerHTML = html;
+    box.classList.add('on');
+
+    var ed = document.getElementById('lcEdit');
+    if(ed) ed.onclick = function(){ openAnswerEditor(item); };
+    var rs = document.getElementById('lcResetPlan');
+    if(rs) rs.onclick = function(){
+      resetAnsOf(item);
+      if(typeof renderEditor === 'function'){ try{ renderEditor(); }catch(e){} }
+      toast('已恢复内置答案');
+      check(item);
+    };
+  }
+
+  function openAnswerEditor(item){
+    var box = S.el.check;
+    box.innerHTML = '<div class="lc-hd"><span class="lc-sum">✏️ 编辑答案（提交检查将按此逐条匹配）</span>' +
+      '<span class="lc-tools"><button class="lc-btn" id="lcSave" type="button">💾 保存并检查</button>' +
+      '<button class="lc-btn" id="lcCancel" type="button">取消</button></span></div>' +
+      '<div class="lc-tip">这里就是本题答案原文：<code>vim 文件</code> / <code>cd 目录</code> 为终端命令，其后各行属于该文件。' +
+      '修改并保存后，检查清单会按新答案自动重建；题库编辑器里的「答案（Markdown）」与本处同一份内容。</div>' +
+      '<textarea class="lc-edit" id="lcEditBox" spellcheck="false"></textarea>';
+    var ta = document.getElementById('lcEditBox');
+    ta.value = ansOf(item);
+    ta.style.height = Math.min(460, 40 + ta.value.split('\n').length * 20) + 'px';
+    ta.focus();
+    document.getElementById('lcSave').onclick = function(){
+      var txt = ta.value;
+      if(!txt.trim()) return toast('答案不能为空');
+      setAnsOf(item, txt);
+      var ab = document.querySelector('#aBody');
+      if(ab && typeof renderMD === 'function') ab.innerHTML = renderMD(txt);
+      toast('答案已更新，检查清单已按新答案重建');
+      check(item);
+    };
+    document.getElementById('lcCancel').onclick = function(){ check(item); };
+    ta.addEventListener('keydown', function(e){
+      if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){
+        e.preventDefault();
+        document.getElementById('lcSave').click();
+      }
+      if(e.key === 'Tab'){ e.preventDefault(); ta.setRangeText('    ', ta.selectionStart, ta.selectionEnd, 'end'); }
+    });
+  }
+
+  /* ---------- 绑定 ---------- */
+  function bindUI(){
+    var E = S.el;
+    function autoSizeCmd(){ /* contenteditable 随内容自动换行增高，无需手动设置高度 */ }
+    /* 命令历史游标 */
+    var hIdx = -1, hDraft = '';
+    function resetHist(){ hIdx = -1; hDraft = ''; }
+    E.cmd.addEventListener('input', function(){ E.sug.hidden = true; resetHist(); });
+    E.cmd.addEventListener('focus', function(){});
+    /* 粘贴只取纯文本，避免 contenteditable 带入富文本/换行 */
+    E.cmd.addEventListener('paste', function(e){
+      e.preventDefault();
+      var t = (e.clipboardData || window.clipboardData).getData('text') || '';
+      t = t.replace(/[\r\n]+/g, ' ');
+      document.execCommand('insertText', false, t);
+    });
+    /* 点击输入区空白处也聚焦命令框（contenteditable 为内联，只有文字区域可点） */
+    var _tin = E.cmd.parentNode;
+    _tin.addEventListener('click', function(e){
+      if(e.target === E.cmd) return;
+      if(E.vim && E.vim.classList.contains('on') && e.target.closest && e.target.closest('.vim')) return;
+      E.cmd.focus();
+      try{ setCaret(E.cmd, (E.cmd.textContent || '').length); }catch(_){}
+    });
+    if(!window.__hcieIndentBound){
+      window.__hcieIndentBound = true;
+      window.addEventListener('resize', function(){ try{ syncCmdIndent(); }catch(e){} });
+    }
+    E.cmd.addEventListener('keydown', function(e){
+      /* vim 打开时终端命令框不得抢键（否则 insert / /input 会被当 shell 命令执行） */
+      if(S.vim && E.vim.classList.contains('on')){
+        e.preventDefault(); e.stopPropagation();
+        try{ E.vimTa.focus({ preventScroll: true }); }catch(_){ E.vimTa.focus(); }
+        vimKey(e);
+        return;
+      }
+      if(e.key === 'Tab'){ e.preventDefault(); complete(); return; }
+      if(e.key === 'Enter'){ e.preventDefault(); var v = (E.cmd.textContent || '').replace(/[\r\n]+/g, ' '); E.cmd.textContent = ''; E.sug.hidden = true; resetHist(); exec(v); return; }
+      if(e.key === 'Escape'){ E.cmd.textContent = ''; E.sug.hidden = true; resetHist(); return; }
+      if(e.key === 'ArrowUp'){
+        e.preventDefault();
+        if(!S.hist.length) return;
+        if(hIdx >= S.hist.length) hIdx = S.hist.length - 1;
+        if(hIdx < 0){ hDraft = E.cmd.textContent || ''; hIdx = S.hist.length - 1; } else if(hIdx > 0) hIdx--;
+        E.cmd.textContent = S.hist[hIdx]; try{ setCaret(E.cmd, E.cmd.textContent.length); }catch(_){}
+        return;
+      }
+      if(e.key === 'ArrowDown'){
+        e.preventDefault();
+        if(hIdx < 0) return;
+        if(hIdx < S.hist.length - 1){ hIdx++; } else { hIdx = -1; }
+        E.cmd.textContent = (hIdx < 0) ? hDraft : S.hist[hIdx];
+        try{ setCaret(E.cmd, E.cmd.textContent.length); }catch(_){}
+        return;
+      }
+      if(e.key === 'l' && e.ctrlKey){ e.preventDefault(); E.out.innerHTML = ''; return; }
+      E.sug.hidden = true;
+    });
+    E.vimTa.addEventListener('keydown', vimKey);
+    E.vim.addEventListener('mousedown', function(e){
+      if(!S.vim) return;
+      if(e.target === E.vimCmdIn) return;                 /* 命令栏自己处理 */
+      if(E.vimTa.classList.contains('noclick')) e.preventDefault();  /* 普通模式不移动光标 */
+      try{ E.vimTa.focus({ preventScroll: true }); }catch(_){ E.vimTa.focus(); }
+    });
+    /* v9.5：禁用鼠标后焦点可能不在编辑区，用 document 兜底接管 vim 按键 */
+    document.addEventListener('keydown', function(e){
+      var v = S.vim;
+      if(!v) return;
+      if(!E.vim.classList.contains('on')) return;
+      if(e.target === E.vimTa) return;              /* textarea 自身已处理 */
+      if(e.ctrlKey || e.metaKey || e.altKey) return;
+      var ae = document.activeElement;
+      if(ae === E.vimCmdIn) return;                 /* 命令栏自行处理 */
+      if(ae && ae !== E.vimTa && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;  /* 其它输入框不抢 */
+      if(e.target && e.target.isContentEditable) e.preventDefault();  /* 不让字符落进终端命令框 */
+      try{ E.vimTa.focus({ preventScroll: true }); }catch(_){ E.vimTa.focus(); }
+      vimKey(e);
+    });
+    E.vimTa.addEventListener('input', function(){ if(S.vim){ vimSyncFromTa(); S.vim.dirty = true; S.el.vimDirty.textContent = '● 未保存'; } });
+    E.vimTa.addEventListener('scroll', function(){ E.vimGutter.scrollTop = E.vimTa.scrollTop; });
+    E.vimCmdIn.addEventListener('keydown', function(e){
+      if(e.key === 'Enter'){ e.preventDefault(); var c = E.vimCmdIn.value; E.vimCmdIn.value = ''; vimRunCmd(c); }
+      else if(e.key === 'Escape'){ e.preventDefault(); E.vimCmdIn.value = ''; vimExitCmd(); }
+    });
+    E.hintBtn.addEventListener('click', function(){
+      E.hint.hidden = !E.hint.hidden;
+      E.hintBtn.textContent = E.hint.hidden ? '💡 提示' : '🙈 收起提示';
+    });
+  }
+
+  /* ---------- 对外 ---------- */
+  return {
+    render: render,
+    check: check,
+    exec: exec,
+    vimOpen: vimOpen,
+    planOf: planOf,
+    ansOf: ansOf,
+    clearCache: function(){
+      cache = {};
+      if(S.item && S.item.term){ S._forceFresh = true; load(S.item); }
+      try{ E.check.classList.remove('on'); }catch(e){}
+    },
+    /* 只丢弃「一个字��都没有」的坏快照（种子尚未到达时渲染出的空 fs），
+       保留用户真实作答进度。用于种子/题库重新加载之后 */
+    pruneStale: function(){
+      var n = 0;
+      Object.keys(cache).forEach(function(k){
+        var st = cache[k];
+        var f = st && st.fs ? Object.keys(st.fs).filter(function(q){ return st.fs[q] && st.fs[q].t === 'f'; }).length : 0;
+        if(!f){ delete cache[k]; n++; }
+      });
+      if(S.item && S.item.term && !cache[S.item.id]){ S._forceFresh = true; load(S.item); }
+      return n;
+    },
+    reset: function(){
+      if(!S.item || !S.item.term) return;
+      try{ delete cache[S.item.id]; }catch(e){}
+      S._forceFresh = true;
+      load(S.item);
+      try{ E.check.classList.remove('on'); }catch(e){}
+      try{ E.hint.hidden = true; E.hintBtn.textContent = '💡 提示'; }catch(e){}
+      toast('终端已重置到本题初始状态');
+    },
+    _state: S,
+    _cache: function(){ return cache; }
+  };
+})();
+
+/* ================= /LAB-MODULE JS ================= */
+
+/* ================= 本地截图库（IndexedDB · 不参与上传/导出） ================= */
+var SHOT = (function(){
+  var DB = null, box = null, curItem = null, urls = [];
+
+  function open(){
+    return new Promise(function(res){
+      if(DB) return res(DB);
+      if(!window.indexedDB) return res(null);
+      var r;
+      try{ r = indexedDB.open('hcai-shots', 1); }catch(e){ return res(null); }
+      r.onupgradeneeded = function(e){
+        var d = e.target.result;
+        if(!d.objectStoreNames.contains('shots')) d.createObjectStore('shots', { keyPath: 'id' });
+      };
+      r.onsuccess = function(){ DB = r.result; res(DB); };
+      r.onerror = function(){ res(null); };
+    });
+  }
+
+  function read(it){
+    return open().then(function(d){
+      if(!d) return [];
+      return new Promise(function(res){
+        var q = d.transaction('shots', 'readonly').objectStore('shots').get(String(it.id));
+        q.onsuccess = function(){ res((q.result && q.result.shots) || []); };
+        q.onerror = function(){ res([]); };
+      });
+    });
+  }
+
+  function write(it, shots){
+    return open().then(function(d){
+      if(!d) return;
+      d.transaction('shots', 'readwrite').objectStore('shots').put({ id: String(it.id), shots: shots });
+    });
+  }
+
+  /* 压缩：最长边 1400，jpeg 0.75，避免 IndexedDB 膨胀 */
+  function shrink(file){
+    return new Promise(function(res){
+      var fr = new FileReader();
+      fr.onload = function(){
+        var img = new Image();
+        img.onload = function(){
+          var w = img.width, h = img.height, m = Math.max(w, h), k = m > 1400 ? 1400 / m : 1;
+          var cv = document.createElement('canvas');
+          cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          try{ cv.toBlob(function(b){ res(b || file); }, 'image/jpeg', .75); }catch(e){ res(file); }
+        };
+        img.onerror = function(){ res(file); };
+        img.src = fr.result;
+      };
+      fr.onerror = function(){ res(file); };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function paint(){
+    if(!box) return;
+    urls.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
+    urls = [];
+    if(!curItem){ box.innerHTML = ''; box.hidden = true; return; }
+    box.hidden = false;
+    read(curItem).then(function(shots){
+      var pre = (curItem.no || curItem.id);
+      var h = '<div class="sh-hd">截图库 · 已有 <b>' + shots.length + '</b> 张 · 编号 ' + esc(pre) + '-1…</div>';
+      if(shots.length){
+        h += '<div class="sh-grid">';
+        shots.forEach(function(sh, i){
+          var u; try{ u = URL.createObjectURL(sh.blob); urls.push(u); }catch(e){ u = ''; }
+          h += '<figure draggable="true" data-i="' + i + '"><img draggable="false" data-u="' + u + '" src="' + u + '" alt="shot"><figcaption>' + esc(pre) + '-' + (i + 1) + '</figcaption>' +
+               '<button class="sh-del" data-i="' + i + '">删</button></figure>';
+        });
+        h += '</div>';
+      }
+      box.innerHTML = h;
+      box.querySelectorAll('.sh-del').forEach(function(b){
+        b.onclick = function(){
+          var i = +b.dataset.i;
+          read(curItem).then(function(shots){
+            shots.splice(i, 1);
+            return write(curItem, shots).then(paint);
+          });
+        };
+      });
+      box.querySelectorAll('img').forEach(function(im){
+        im.onclick = function(){ zoom(im.dataset.u); };
+      });
+    });
+  }
+
+  function addFile(f){
+    if(!curItem || !f) return;
+    if(!/^image\//.test(f.type || '')) { toast('只支持图片文件'); return; }
+    shrink(f).then(function(blob){
+      read(curItem).then(function(shots){
+        if(shots.length >= 30) return toast('本题截图已达 30 张上限');
+        shots.push({ blob: blob, ts: Date.now() });
+        write(curItem, shots).then(function(){ paint(); toast('已添加截图 ' + (curItem.no || curItem.id) + '-' + shots.length); });
+      });
+    });
+  }
+
+  function zoom(u){
+    if(!u) return;
+    var z = document.getElementById('shZoom');
+    if(!z){
+      z = document.createElement('div'); z.id = 'shZoom';
+      z.innerHTML = '<img alt="zoom">';
+      document.body.appendChild(z);
+      z.onclick = function(){ z.classList.remove('on'); };
+    }
+    z.querySelector('img').src = u;
+    z.classList.add('on');
+  }
+
+  /* v9.31：库里拖动 = 调整顺序（编号随顺序变化，与交付项一一对应）；拖入外部图片仍是新增 */
+  var DRAGI = -1;
+  function clearMarks(){
+    if(!box) return;
+    box.querySelectorAll('figure.drop-l,figure.drop-r,figure.dragging').forEach(function(f){
+      f.classList.remove('drop-l', 'drop-r', 'dragging');
+    });
+  }
+  function moveShot(from, to){
+    read(curItem).then(function(shots){
+      if(from < 0 || from >= shots.length || to < 0 || to >= shots.length || from === to) return;
+      var x = shots.splice(from, 1)[0];
+      shots.splice(to, 0, x);
+      write(curItem, shots).then(function(){
+        paint();
+        toast('已调整为第 ' + (to + 1) + ' 张（编号 ' + ((curItem.no || curItem.id)) + '-' + (to + 1) + '）');
+      });
+    });
+  }
+
+  function mount(){
+    box = document.getElementById('labShots');
+    if(!box || box._bind) return;
+    box._bind = true;
+    box.addEventListener('dragstart', function(e){
+      var f = e.target.closest && e.target.closest('figure');
+      if(!f) return;
+      DRAGI = +f.dataset.i;
+      f.classList.add('dragging');
+      try{ e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'shot:' + DRAGI); }catch(_){}
+    });
+    box.addEventListener('dragend', function(){ DRAGI = -1; clearMarks(); box.classList.remove('on-drag'); });
+    box.addEventListener('dragover', function(e){
+      e.preventDefault();
+      var fs = e.dataTransfer && e.dataTransfer.files;
+      if(DRAGI < 0 && !(fs && fs.length)) return;      /* 非图片文件的外部拖动：不响应 */
+      box.classList.add('on-drag');
+      if(DRAGI < 0) return;                            /* 外部图片：等到 drop 再新增 */
+      var f = e.target.closest && e.target.closest('figure');
+      if(!f) return;
+      var r = f.getBoundingClientRect(), right = e.clientX > r.left + r.width / 2;
+      box.querySelectorAll('figure').forEach(function(x){ x.classList.remove('drop-l', 'drop-r'); });
+      f.classList.add(right ? 'drop-r' : 'drop-l');
+    });
+    box.addEventListener('dragleave', function(e){
+      if(!box.contains(e.relatedTarget)){ box.classList.remove('on-drag'); clearMarks(); }
+    });
+    box.addEventListener('drop', function(e){
+      e.preventDefault(); box.classList.remove('on-drag');
+      var fs = e.dataTransfer && e.dataTransfer.files;
+      if(DRAGI >= 0 && !(fs && fs.length)){            /* 内部重排 */
+        var f = e.target.closest && e.target.closest('figure');
+        var to = DRAGI;
+        if(f){
+          var r = f.getBoundingClientRect();
+          var ti = +f.dataset.i + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+          to = ti > DRAGI ? ti - 1 : ti;
+        }
+        clearMarks();
+        var from = DRAGI; DRAGI = -1;
+        moveShot(from, to);
+        return;
+      }
+      DRAGI = -1; clearMarks();
+      for(var i = 0; fs && i < fs.length; i++) addFile(fs[i]);
+    });
+  }
+
+  document.addEventListener('paste', function(e){
+    if(!curItem) return;
+    var t = e.target;
+    if(t && (t.tagName === 'TEXTAREA' || t.isContentEditable)) return;   /* 别抢答案/终端里的文字粘贴 */
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for(var i = 0; i < items.length; i++){
+      if(items[i].type && items[i].type.indexOf('image/') === 0){
+        var f = items[i].getAsFile();
+        if(f){ e.preventDefault(); addFile(f); return; }
+      }
+    }
+  });
+
+  return {
+    mount: mount,
+    reload: function(item){
+      curItem = (item && isLabBank && isLabBank()) ? item : null;
+      mount();
+      paint();
+    },
+    /* v9.32：清除按钮同时清空本题截图库 */
+    clear: function(item){
+      var it = item || curItem;
+      if(!it) return Promise.resolve();
+      return write(it, []).then(function(){ if(it === curItem) paint(); });
+    },
+    addDataURL: function(url, name){
+      if(!curItem) return Promise.resolve(false);
+      return fetch(url).then(function(r){ return r.blob(); }).then(function(b){
+        return shrink(new File([b], name || 'shot.png', { type: b.type || 'image/png' }));
+      }).then(function(blob){
+        return read(curItem).then(function(shots){
+          shots.push({ blob: blob, ts: Date.now() });
+          return write(curItem, shots).then(function(){ paint(); return true; });
+        });
+      });
+    }
+  };
+})();
+
+/* ================= 绑定 ================= */
+function bind(){
+  document.getElementById('inp').addEventListener('input', e=>{
+    state.draft[pk(DATA[cur].id)] = e.target.value;
+    save();
+    // 修改后旧比对结果视为过期
+    const dw = document.getElementById('diffWrap');
+    if(dw.style.display !== 'none') dw.style.opacity = .4;
+  });
+  document.getElementById('inp').addEventListener('keydown', e=>{
+    if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); check(); }
+  });
+
+  /* v9.13：实验题库也支持 Ctrl+Enter 提交检查（与真题题库一致）
+     捕获阶段拦下，避免终端把 Ctrl+Enter 当成回车执行空命令 */
+  document.addEventListener('keydown', function(e){
+    if(!((e.ctrlKey || e.metaKey) && (e.key === 'Enter' || e.keyCode === 13))) return;
+    if(typeof isLabBank !== 'function' || !isLabBank()) return;
+    var ae = document.activeElement;
+    if(ae && ae.id === 'lcEditBox') return;                 /* 答案编辑器内另有保存快捷键 */
+    if(ae && ae.closest && ae.closest('#drawer')) return;   /* 题库编辑器不拦截 */
+    e.preventDefault();
+    e.stopPropagation();
+    check();
+  }, true);
+
+  document.getElementById('btnCheck').onclick = check;
+  document.getElementById('btnClear').onclick = ()=>{
+    /* 实验题库：清除 = 重置终端 + 清掉本题草稿（原先只清 #inp，实验视图里没有该框，点击无效） */
+    if(typeof isLabBank === 'function' && isLabBank() && typeof LAB !== 'undefined' && LAB){
+      /* 有终端的题：重置终端；无终端的题（如 5.4）：也要清空答案框 */
+      if(LAB._state && LAB._state.item && LAB._state.item.term && LAB.reset) LAB.reset();
+      var _inp = document.getElementById('inp');
+      if(_inp){ _inp.value = ''; _inp.className = ''; }
+      var _eb = document.getElementById('lcEditBox');
+      if(_eb) _eb.value = '';
+      try{ state.draft[pk(DATA[cur].id)] = ''; save(); }catch(e){}
+      var _fb = document.getElementById('fb'); if(_fb) _fb.className = 'fb';
+      try{ hideDiff(); }catch(e){}
+      try{ if(window.SHOT) SHOT.clear(DATA[cur]); }catch(e){}   /* v9.32：连截图库一起清 */
+      if(_inp) _inp.focus();
+      return;
+    }
+    const inp = document.getElementById('inp');
+    if(!inp) return;
+    inp.value = ''; inp.className = '';
+    state.draft[pk(DATA[cur].id)] = ''; save();
+    document.getElementById('fb').className = 'fb';
+    hideDiff();
+    inp.focus();
+  };
+  document.getElementById('btnToggle').onclick = ()=>toggleAns();
+  document.getElementById('ansBox').onclick = ()=>{ if(document.getElementById('ansBox').classList.contains('hide')) toggleAns(true); };
+  document.getElementById('btnPrev').onclick = prev;
+  document.getElementById('btnNext').onclick = next;
+  document.getElementById('btnOk').onclick = ()=>mark('ok');
+  document.getElementById('btnBad').onclick = ()=>mark('bad');
+  document.getElementById('btnBackPractice').onclick = ()=>goPractice(cur);
+
+  // 统计卡 → 筛选列表
+  document.querySelectorAll('.stat').forEach(btn=>{
+    btn.onclick = ()=>{
+      const k = btn.dataset.k;
+      filter = ({total:'all', todo:'todo', ok:'ok', bad:'bad', due:'due'})[k] || 'all';
+      renderList();
+    };
+  });
+
+  // 搜索
+  document.getElementById('search').addEventListener('input', e=>{
+    kw = e.target.value.trim();
+    if(kw){
+      if(view !== 'list'){ filter = 'all'; renderList(); }
+      else renderList();
+    } else if(view === 'list'){
+      renderList();
+    }
+  });
+
+  // 主题
+  document.getElementById('btnTheme').onclick = ()=>{
+    const dark = document.body.dataset.theme === 'dark';
+    document.body.dataset.theme = dark ? '' : 'dark';
+    document.getElementById('btnTheme').textContent = dark ? '🌙' : '☀️';
+    try{ localStorage.setItem(KEY + '-theme', dark ? '' : 'dark'); }catch(e){}
+  };
+  try{
+    if(localStorage.getItem(KEY + '-theme') === 'dark'){
+      document.body.dataset.theme = 'dark';
+      document.getElementById('btnTheme').textContent = '☀️';
+    }
+  }catch(e){}
+
+  // 题库编辑（MD 按钮）
+  document.getElementById('btnMd').onclick = openDrawer;
+  document.getElementById('btnDwClose').onclick = closeDrawer;
+  document.getElementById('dwItems').onclick = e=>{
+    const d = e.target.closest('.dw-it');
+    if(d) edGoto(Number(d.dataset.i));
+  };
+  document.getElementById('dwSearch').addEventListener('input', e=>{
+    ED.kw = e.target.value.trim(); renderDwList();
+  });
+  document.getElementById('btnDwAdd').onclick = edAdd;
+  document.getElementById('btnEDel').onclick = edDel;
+  document.getElementById('btnEGoto').onclick = ()=>{
+    edGoto(ED.idx);
+    closeDrawer();
+  };
+  ['eNo', 'eTitle', 'eBody', 'eAns', 'eHint'].forEach(id=>{
+    document.getElementById(id).addEventListener('input', applyEdit);
+  });
+  document.getElementById('eCh').addEventListener('change', e=>{
+    const it = DATA[ED.idx]; if(!it) return;
+    if(e.target.value === '__new'){
+      const name = prompt('新章节名称，例如：第6章 大模型应用');
+      if(!name){ e.target.value = String(it.chapter); return; }
+      const ids = Object.keys(CH_NAMES).map(Number);
+      const nid = (ids.length ? Math.max.apply(null, ids) : 0) + 1;
+      CH_NAMES[nid] = name;
+      fillChSel();
+      e.target.value = String(nid);
+    }
+    applyEdit();
+  });
+  function flushEdits(){ clearTimeout(edTimer); try{ saveBank(true); }catch(e){} }
+  document.getElementById('btnDwExport').onclick = ()=>{
+    flushEdits();
+    download('index.html', buildPageHTML());
+    toast('已导出 index.html（真题 + 实验题库已内联；实验终端文件首开仍需联网加载种子）');
+  };
+  document.getElementById('btnDwJson').onclick = ()=>{
+    flushEdits();
+    const b = curBank();
+    if(!b){ toast('没有当前题库'); return; }
+    const path = bankFileFor(b);
+    const name = path.replace(/\.gz$/, '');
+    download(name, bankPayloadOne(b), 'application/json');
+    toast('已导出 ' + name + '（【' + b.name + '】· ' + (b.items || []).length
+      + ' 题' + (b.kind === 'lab' || b.id === 'lab' ? '，差集压缩，可直接替换云端同名文件' : '') + '）');
+  };
+  document.getElementById('btnDwImport').onclick = ()=>document.getElementById('dwFile').click();
+  document.getElementById('dwFile').onchange = e=>{
+    const f = e.target.files[0];
+    if(!f) return;
+    const isGz = /\.gz$/i.test(f.name);
+    const rd = new FileReader();
+    rd.onload = async ()=>{
+      try{
+        let text = rd.result;
+        if(isGz){
+          if(typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持解压 .gz');
+          text = await new Response(new Blob([rd.result]).stream()
+            .pipeThrough(new DecompressionStream('gzip'))).text();
+        }
+        const o = JSON.parse(text);
+        if(Array.isArray(o)){
+          const cb = curBank();
+          if(!cb) throw new Error('没有当前题库');
+          cb.items = o;
+          syncRefs();
+        } else if(hasBankData(o)){
+          if(Array.isArray(o.banks) && o.banks.length === 1) applyRemoteOne(o, '', '导入');
+          else applyRemote(o);
+        } else {
+          throw new Error('格式不对');
+        }
+        saveBank(true);
+        ED.idx = 0; cur = 0;
+        refreshAllViews();
+        paintBanks();
+        goPractice(0);
+        toast('已导入：当前题库 ' + DATA.length + ' 题 · 共 ' + BANKS.length + ' 个题库');
+      }catch(err){ toast('✗ 导入失败：' + err.message); }
+    };
+    if(isGz) rd.readAsArrayBuffer(f); else rd.readAsText(f, 'utf-8');
+    e.target.value = '';
+  };
+  // 恢复内置：两段式确认，避免误点
+  let resetArmed = null;
+  document.getElementById('btnDwReset').onclick = ()=>{
+    const btn = document.getElementById('btnDwReset');
+    if(!resetArmed){
+      btn.textContent = '⚠ 再点一次确认';
+      resetArmed = setTimeout(()=>{ btn.textContent = '恢复内置'; resetArmed = null; }, 3000);
+      return;
+    }
+    clearTimeout(resetArmed); resetArmed = null;
+    btn.textContent = '恢复内置';
+    const _rb = curBank();
+    if(_rb){
+      if(_rb.kind === 'lab' || _rb.id === 'lab'){
+        const el = document.getElementById('labData');
+        let lab = null;
+        try{ lab = el && el.textContent ? JSON.parse(el.textContent) : null; }catch(e){}
+        if(lab && !Array.isArray(lab.items) && lab.banks) lab = lab.banks[0];
+        if(!lab || !Array.isArray(lab.items)){
+          toast('✗ 当前页面没有内置实验题库（该版本实验题靠云端加载），无法恢复');
+          return;
+        }
+        expandLabTree(lab);
+        Object.keys(lab).forEach(function(k){ if(lab[k] !== undefined) _rb[k] = lab[k]; });
+        _rb.id = 'lab'; _rb.kind = 'lab';
+      } else {
+        _rb.items = JSON.parse(BUILTIN_JSON);
+        _rb.chapters = JSON.parse(BUILTIN_CH);
+      }
+    }
+    syncRefs();
+    try{ localStorage.removeItem(BANK_KEY); }catch(e){}
+    bankMeta.dirty = false; bankMeta.sha = ''; bankMeta.remote = '';
+    flushMeta();
+    ED.idx = 0; cur = 0;
+    buildNav(); refreshStats(); goPractice(0);
+    renderDwList(); fillDrawerForm();
+    toast('已恢复内置题库');
+  };
+  document.addEventListener('keydown', e=>{
+    if(e.key === 'Escape'){
+      if(document.getElementById('cfgMask').classList.contains('show')){ closeMask('cfgMask'); return; }
+      if(document.getElementById('histMask').classList.contains('show')){ closeMask('histMask'); return; }
+      if(document.getElementById('bulkMask').classList.contains('show')){ closeMask('bulkMask'); return; }
+      if(document.getElementById('drawer').classList.contains('show')) closeDrawer();
+    }
+  });
+
+  // GitHub 同步
+  document.getElementById('btnGhPush').onclick = ghPush;
+  document.getElementById('btnGhPull').onclick = ghPull;
+  document.getElementById('btnGhHist').onclick = ghHistory;
+  document.getElementById('btnGhCfg').onclick = openCfg;
+  document.getElementById('btnCfgTest').onclick = ghTestCfg;
+  document.getElementById('btnCfgClose').onclick = ()=>closeMask('cfgMask');
+  document.getElementById('btnHistClose').onclick = ()=>closeMask('histMask');
+  document.getElementById('cfgMask').onclick = e=>{ if(e.target.id === 'cfgMask') closeMask('cfgMask'); };
+  document.getElementById('histMask').onclick = e=>{ if(e.target.id === 'histMask') closeMask('histMask'); };
+  document.getElementById('btnPvApply').onclick = ghRollback;
+  document.getElementById('btnPvExit').onclick = exitPreview;
+  document.getElementById('btnCfgSave').onclick = ()=>{
+    gh.owner = document.getElementById('ghOwner').value.trim() || gh.owner;
+    gh.repo = document.getElementById('ghRepo').value.trim() || gh.repo;
+    gh.branch = document.getElementById('ghBranch').value.trim();
+    gh.path = document.getElementById('ghPath').value.trim() || 'data_main.json';
+    if(document.getElementById('ghProxy')) gh.proxy = document.getElementById('ghProxy').value.trim();
+    gh.token = document.getElementById('ghToken').value.trim();
+    saveGH();
+    closeMask('cfgMask');
+    paintSync();
+    toast('已保存 GitHub 设置');
+  };
+
+  // ===== 多题库 / 批量导入 =====
+  document.getElementById('bankSel').onchange = function(e){ switchBank(e.target.value); };
+  document.getElementById('btnBankNew').onclick = function(){
+    const name = prompt('新题库名称', '新题库 ' + (BANKS.length + 1));
+    if(name === null) return;
+    const b = bankAdd(name.trim() || ('新题库 ' + BANKS.length));
+    toast('已新建「' + b.name + '」，接着批量导入题目吧');
+    openBulk();
+  };
+  document.getElementById('btnBankRename').onclick = bankRename;
+  document.getElementById('btnBankDel').onclick = bankDel;
+  document.getElementById('btnBulk').onclick = openBulk;
+  document.getElementById('bulkClose').onclick = function(){ closeMask('bulkMask'); };
+  document.getElementById('bulkMask').onclick = function(e){ if(e.target.id === 'bulkMask') closeMask('bulkMask'); };
+  document.getElementById('bulkPreviewBtn').onclick = function(){ renderBulkPreview(null); };
+  document.getElementById('bulkDo').onclick = doBulkImport;
+  document.getElementById('bulkTplCsv').onclick = bulkTemplateCsv;
+  document.getElementById('bulkTplJson').onclick = bulkTemplateJson;
+  document.getElementById('bulkPickFile').onclick = function(){ document.getElementById('bulkFile').click(); };
+  document.getElementById('bulkFile').onchange = function(e){
+    const f = e.target.files[0];
+    if(!f) return;
+    const rd = new FileReader();
+    rd.onload = function(){
+      document.getElementById('bulkText').value = String(rd.result);
+      const fn = document.getElementById('bulkFileName');
+      if(fn) fn.textContent = f.name + '（' + Math.max(1, Math.round(f.size / 1024)) + ' KB）';
+      renderBulkPreview(null);
+    };
+    rd.readAsText(f, 'utf-8');
+    e.target.value = '';
+  };
+
+  // 重置
+  document.getElementById('btnReset').onclick = ()=>{
+    if(!confirm('确定清空所有练习记录（掌握 / 需复习 / 草稿）吗？')) return;
+    state = { rec:{}, draft:{} };
+    save(); refreshStats(); buildNav(); paintNav(); renderCard();
+    toast('已重置');
+  };
+
+  // 键盘
+  document.addEventListener('keydown', e=>{
+    const tag = (e.target.tagName || '').toLowerCase();
+    if(tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
+    if(e.key === 'ArrowRight') next();
+    if(e.key === 'ArrowLeft') prev();
+    if(e.key === ' '){ e.preventDefault(); toggleAns(); }
+  });
+}
+
+/* ================= 启动 ================= */
+var EXAM01_FS = {};
+var LAB_API = 'https://api.github.com/repos/Arain-xdy/HCIE-AI/contents/';
+var LAB_PAGES = 'https://arain-xdy.github.io/HCIE-AI/';
+var SEED_KEY = 'hcai-seed-v1';
+function labHint(msg, retry){
+  var h = document.getElementById('labNetHint'); if(!h) return;
+  var sp = h.querySelector('span'), b = h.querySelector('b');
+  if(!msg){ h.style.display = 'none'; return; }
+  h.style.display = 'flex';
+  if(sp) sp.textContent = msg;
+  if(b){ b.style.display = retry ? 'inline' : 'none'; b.onclick = function(){ loadLabRemote(); }; }
+}
+function fetchGz(url){
+  return fetch(url, {cache: 'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    if(typeof DecompressionStream === 'undefined') throw new Error('浏览器不支持解压');
+    return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text();
+  }).then(function(t){ return JSON.parse(t); });
+}
+function fetchJson(url){
+  return fetch(url, {cache: 'no-store'}).then(function(r){
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+}
+/* v9.23：优先走 api.github.com（实测比 Pages 快 ~20 倍，且无 CDN 延迟） */
+function apiGet(name){
+  var h = { 'Accept': 'application/vnd.github+json' };
+  try{ if(typeof gh !== 'undefined' && gh.token) h['Authorization'] = 'Bearer ' + gh.token; }catch(e){}
+  return fetch(LAB_API + name + '?t=' + Date.now(), { cache: 'no-store', headers: h })
+    .then(function(r){ if(!r.ok) throw new Error('api HTTP ' + r.status); return r.json(); });
+}
+function b64Bytes(s){
+  var bin = atob(String(s || '').replace(/\s+/g, ''));
+  var u8 = new Uint8Array(bin.length);
+  for(var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+function gunzipJson(u8){
+  if(typeof DecompressionStream === 'undefined') return Promise.reject(new Error('浏览器不支持解压'));
+  return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip')))
+    .text().then(function(t){ return JSON.parse(t); });
+}
+function gunzipB64(b64str){ return gunzipJson(b64Bytes(b64str)); }
+/* v9.25：上传前 gzip+base64，绕过公司设备对 >100KB 请求体的拦截（97KB -> ~33KB） */
+function gzipB64(text){
+  if(typeof CompressionStream === 'undefined') return Promise.reject(new Error('浏览器不支持压缩'));
+  var u8 = new TextEncoder().encode(text);
+  return new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('gzip')))
+    .arrayBuffer().then(function(buf){
+      var b = new Uint8Array(buf), bin = '', i;
+      for(i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+      return btoa(bin);
+    });
+}
+/* v9.22：兼容 {banks:[...]} 与裸 {items:[...]} 两种结构 */
+function normalizeLab(o){
+  if(!o) return null;
+  if(Array.isArray(o.items)) return o;
+  if(Array.isArray(o.banks) && o.banks.length){
+    var b = o.banks[0];
+    return { id: b.id || 'lab', name: b.name, kind: b.kind || 'lab',
+             version: b.version, chapters: b.chapters || {}, items: b.items || [],
+             treeBase: b.treeBase || null };
+  }
+  return null;
+}
+/* 种子：内置 seedData（离线可用）→ 本地缓存 → 云端增量更新 */
+function builtinSeedB64(){
+  try{
+    var el = document.getElementById('seedData');
+    if(!el) return null;
+    return (JSON.parse(el.textContent || '{}') || {}).gz || null;
+  }catch(e){ return null; }
+}
+function loadSeed(){
+  var cache = null;
+  try{ cache = JSON.parse(localStorage.getItem(SEED_KEY) || 'null'); }catch(e){}
+  if(cache && cache.data && Object.keys(cache.data).length) EXAM01_FS = cache.data;
+  var ready = Promise.resolve(EXAM01_FS);
+  var bl = builtinSeedB64();
+  if(bl && !(cache && cache.data && Object.keys(cache.data).length)){
+    ready = gunzipJson(b64Bytes(bl)).then(function(o){ EXAM01_FS = o || {}; return EXAM01_FS; });
+  }
+  return ready.then(function(){
+    return apiGet('exam01_seed.json.gz').then(function(j){
+      if(cache && cache.sha && cache.sha === j.sha) return EXAM01_FS;
+      return gunzipJson(b64Bytes(j.content)).then(function(o){
+        EXAM01_FS = o || {};
+        try{ localStorage.setItem(SEED_KEY, JSON.stringify({ sha: j.sha, data: EXAM01_FS })); }catch(e){}
+        return EXAM01_FS;
+      });
+    }).catch(function(e){
+      if(EXAM01_FS && Object.keys(EXAM01_FS).length){ console.warn('[seed] 用内置/缓存种子（云端不可用）'); return EXAM01_FS; }
+      console.warn('[seed] 回退 Pages', e);
+      return fetchGz(LAB_PAGES + 'exam01_seed.json.gz').then(function(o){ EXAM01_FS = o || {}; return EXAM01_FS; });
+    });
+  });
+}
+/* 题库：每次打开自动读云端最新，另一台设备无需手动「拉取」 */
+function loadLabDoc(){
+  return apiGet('data_lab.json.gz').then(function(j){
+    return gunzipB64(j.content);
+  }).catch(function(e){
+    console.warn('[lab] gz 读取失败，回退 data_lab.json', e);
+    return apiGet('data_lab.json').then(function(j){
+      return JSON.parse(unb64(j.content));
+    }).catch(function(e2){
+      console.warn('[lab] api 失败，尝试 Pages', e2);
+      return fetchJson(LAB_PAGES + 'data_lab.json').catch(function(){ return null; });
+    });
+  });
+}
+var _labLoading = false;
+function loadLabRemote(){
+  if(_labLoading) return Promise.resolve();
+  _labLoading = true;
+  labHint('⏳ 实验题库加载中…', false);
+  return Promise.all([loadSeed(), loadLabDoc()]).then(function(res){
+    window.LAB_SRC = normalizeLab(res[1]);
+    /* 云端拿不到题库时，页面内置 labData 已经挂载，直接用内置内容，不打扰用户 */
+    if(!window.LAB_SRC){
+      var bl = BANKS.filter(function(b){ return b.id === 'lab'; })[0];
+      if(bl && bl.items && bl.items.length){
+        if(activeBank === 'lab'){ if(typeof refreshAllViews === 'function') refreshAllViews(); if(typeof refreshStats === 'function') refreshStats(); }
+        if(window.LAB && typeof LAB.pruneStale === 'function') LAB.pruneStale();
+        labHint('', false);
+        return;
+      }
+    }
+    var ok = ensureLab();
+    if(ok){
+      if(typeof paintBanks === 'function') paintBanks();
+      if(window.LAB && typeof LAB.pruneStale === 'function') LAB.pruneStale();
+      if(activeBank === 'lab'){
+        if(typeof refreshAllViews === 'function') refreshAllViews();
+        if(typeof refreshStats === 'function') refreshStats();
+      }
+      labHint('', false);
+      toast('✅ 实验题库已加载');
+    } else {
+      labHint('实验题库数据异常，点击重试', true);
+    }
+  }).catch(function(e){
+    console.warn('[lab] 加载失败', e);
+    labHint('⚠ 实验题库加载失败（' + (e && e.message || e) + '），真题不受影响', true);
+  }).then(function(){ _labLoading = false; });
+}
+(async function(){
+paintBanks();
+refreshAllViews();
+refreshStats();
+// 打开即优先回到最早到期的待复习题
+(function(){
+  let idx = -1;
+  DATA.forEach((it, i)=>{
+    const r = recGet(it.id);
+    if(r && dueOf(r) && (idx < 0 || r.due < recGet(DATA[idx].id).due)) idx = i;
+  });
+  if(idx >= 0) cur = idx;
+})();
+renderCard();
+bind();initSync();
+(function(){
+  const s = stats();
+  if(s.due) setTimeout(()=>toast('⏰ 记忆曲线提醒：今日有 ' + s.due + ' 题待复习'), 900);
+})();
+loadLabRemote();   /* v9.21：实验题库与考场文件改为联网加载，不阻塞真题 */
+})();
+</script>
+</body>
+</html>
+
